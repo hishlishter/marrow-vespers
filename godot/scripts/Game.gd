@@ -983,9 +983,13 @@ func fire_ranged(pl: Player, a: float) -> void:
 		"caster":
 			pitch = 0.92
 	Sfx.play("shot", pitch, 0.85)
-	pl.kick_flash = 0.08
-	var hs := pl.hand_screen()
+	pl.ranged_t = 0.0
+	pl.ranged_aim = a
+	pl.ranged_raise = maxf(pl.ranged_raise, 0.75)
+	pl.kick_flash = 0.18 if str(st.kind) == "gonne" else (0.14 if str(st.kind) == "caster" else 0.11)
 	add_fx({"kind": "burst", "x": pl.x + cos(a) * 18.0, "y": pl.y + sin(a) * 18.0, "z": 24.0, "dur": 0.18, "r": 10.0, "color": Color(1.0, 0.82, 0.5), "n": 4})
+	if str(st.kind) == "gonne" or str(st.kind) == "caster":
+		add_fx({"kind": "puff", "x": pl.x + cos(a) * 20.0, "y": pl.y + sin(a) * 20.0, "z": 24.0, "dur": 0.42, "r": 12.0, "color": Color(0.55, 0.48, 0.42) if str(st.kind) == "gonne" else Color(0.62, 0.72, 0.38)})
 
 
 func do_rite(pl: Player) -> void:

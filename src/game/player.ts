@@ -1,6 +1,6 @@
-import { hex, type RGB } from './art';
+import { hex, type RGB, type Sprite } from './art';
 import { RITE_COST, ROT_PERIL, ROT_TAINT, type MeleeKind } from './content';
-import { TAU, clamp, easeOut, gdist, isoX, isoY, lerp, octant, rand, seen, segDist, toFloor } from './core';
+import { TAU, angDelta, clamp, easeInOut, easeOut, gdist, isoX, isoY, lerp, octant, rand, seen, segDist, toFloor } from './core';
 import { breakShot, burst, hazard, puff, ring, shoot } from './fx';
 import type { Game } from './game';
 import { MARK } from './gl';
@@ -11,6 +11,7 @@ export const makePlayer = (): Player => ({
   x: 0, y: 0, z: 0, vx: 0, vy: 0, r: 10, face: Math.PI / 4, aim: Math.PI / 4, look: 2,
   hp: 5, maxHp: 5, rot: 0, inv: 0, flash: 0, walk: 0, moving: 0,
   dashT: 0, dashCd: 0, dashN: 1, dashX: 0, dashY: 0, act: 'none', melee: 'flail', ranged: 'xbow', shotT: 0,
+  rangedRaise: 0, rangedT: 99, rangedAim: Math.PI / 4, rangedCd: 0,
   t: 0, charge: 0, chain: 0, chainT: 0, swing: 1, slams: 0, ward: false,
   dead: false, deadT: 0, cx: 0, cy: 0, cz: 10, cvx: 0, cvy: 0, ca: Math.PI / 2, cr: 0, pcx: 0, pcy: 0, la: NaN, lr: 0, aimA: 0,
   hits: new Map(), trail: [], ghosts: [],
@@ -78,6 +79,7 @@ export function updatePlayer(g: Game, dt: number) {
   p.inv = Math.max(0, p.inv - dt);
   p.flash = Math.max(0, p.flash - dt);
   p.shotT = Math.max(0, p.shotT - dt);
+  p.rangedT = Math.min(10, p.rangedT + dt);
   p.chainT -= dt;
   if (p.chainT <= 0) p.chain = 0;
   if (p.dashN < mods.steps) {
@@ -92,6 +94,7 @@ export function updatePlayer(g: Game, dt: number) {
   p.z = lerp(p.z, heightAt(g.room, p.x, p.y), 1 - Math.exp(-dt * 26));
   if (p.dead) {
     p.deadT += dt;
+    p.rangedRaise = Math.max(0, p.rangedRaise - dt * 8);
     hang(p, dt);
     return;
   }
@@ -129,7 +132,9 @@ export function updatePlayer(g: Game, dt: number) {
   if (input.take('rite')) rite(g);
 
   // Ranged fire: a press fires at once, holding keeps firing at the weapon's pace.
-  if (p.shotT <= 0 && (input.take('ranged') || (input.held('ranged') && (p.act === 'none' || p.act === 'recover' || p.act === 'whirl')))) fire(g);
+  const rangedHeld = input.held('ranged');
+  if (rangedHeld && (p.act === 'none' || p.act === 'recover' || p.act === 'whirl')) p.rangedAim = p.face;
+  if (p.shotT <= 0 && (input.take('ranged') || (rangedHeld && (p.act === 'none' || p.act === 'recover' || p.act === 'whirl')))) fire(g);
   // Melee: a press starts a sweep. Flail holds into a whirl; hammer and maul hold into a charged slam.
   if ((p.act === 'none' || (p.act === 'recover' && p.t > st.recover)) && (input.take('melee') || input.held('melee'))) startSweep(g);
 
@@ -218,6 +223,14 @@ export function updatePlayer(g: Game, dt: number) {
   }
   for (const q of p.trail) q.t += dt;
   p.trail = p.trail.filter((q) => q.t < 0.15);
+
+  // Presentation only: raise while aiming, hold briefly after a shot, then
+  // settle back onto the back without changing the firing state machine.
+  let rangedWanted = rangedHeld && (p.act === 'none' || p.act === 'recover' || p.act === 'whirl');
+  if (p.rangedT < 0.22) rangedWanted = true;
+  const raiseTarget = rangedWanted ? 1 : 0;
+  const raiseSpeed = raiseTarget > p.rangedRaise ? 9 : 5;
+  p.rangedRaise += clamp(raiseTarget - p.rangedRaise, -dt * raiseSpeed, dt * raiseSpeed);
 }
 
 /* ----------------------------------------------------------------- ranged */
@@ -228,6 +241,10 @@ function fire(g: Game) {
   const a = g.assist(p.face, 300, 0.6);
   faceTo(p, a);
   p.shotT = st.cd / g.mods.fireRate;
+  p.rangedCd = p.shotT;
+  p.rangedT = 0;
+  p.rangedAim = a;
+  p.rangedRaise = Math.max(p.rangedRaise, 0.75);
   p.flash = 0.05;
   const hx = p.x + Math.cos(a) * 12;
   const hy = p.y + Math.sin(a) * 12;
@@ -487,6 +504,53 @@ function swingPose(g: Game, h: { a: number; dx: number; dy: number; front: boole
   };
 }
 
+interface RangedPose {
+  a: number;
+  dx: number;
+  dy: number;
+  front: boolean;
+  raise: number;
+  kick: number;
+  muzzleDx: number;
+  muzzleDy: number;
+  dirX: number;
+  dirY: number;
+}
+
+/** Ranged sprites point right and are pivoted at their grip. */
+function rangedPose(g: Game, bob: number, sprite: Sprite): RangedPose {
+  const { p } = g;
+  const raise = clamp(p.rangedRaise, 0, 1);
+  const e = easeInOut(raise);
+  const aim = p.rangedT < 0.6 ? p.rangedAim : p.face;
+  const screenA = seen(aim);
+  const flip = LOOKS[p.look][1];
+  const backRot = flip ? Math.PI + 0.55 : -0.55;
+  const [hx, hy] = hand(p);
+  const ox = isoX(p.x, p.y);
+  const oy = isoY(p.x, p.y, p.z);
+  let dx = lerp(flip ? -2 : 2, hx - ox, e);
+  let dy = lerp(-18 - bob, hy - oy, e);
+  let a = backRot + angDelta(backRot, screenA) * e;
+  const kick = clamp(1 - p.rangedT / 0.11, 0, 1);
+  const dirX = Math.cos(screenA);
+  const dirY = Math.sin(screenA);
+  dx -= dirX * 3.5 * kick * e;
+  dy -= dirY * 3.5 * kick * e;
+  a -= 0.09 * kick * e;
+  if (p.shotT > 0 && p.rangedCd > 0) {
+    const reload = clamp(1 - p.shotT / p.rangedCd, 0, 1);
+    dy += 2.2 * reload ** 3 * e;
+    a += 0.12 * Math.sin(reload * Math.PI) * e;
+  }
+  const muzzleDist = Math.max(8, sprite.w - sprite.ax - 1);
+  return {
+    a, dx, dy, front: raise > 0.55 && dirY > -0.35, raise, kick,
+    muzzleDx: dx + dirX * muzzleDist, muzzleDy: dy + dirY * muzzleDist,
+    dirX, dirY,
+  };
+}
+
 const LINK: RGB[] = [hex('#6d5b47'), hex('#c4ad86')];
 const INKY = hex('#17110f');
 
@@ -552,6 +616,8 @@ export function drawPlayer(g: Game) {
   const q = pose(g);
   const [name, flip] = LOOKS[p.look];
   const hot = p.charge >= 1 && p.act === 'wind' && Math.floor(g.time * 16) % 2 === 0;
+  const ranged = p.ranged === 'xbow' ? s.xbow : p.ranged === 'pistol' ? s.pistol : p.ranged === 'gonne' ? s.gonne : s.caster;
+  const rp = ranged ? rangedPose(g, q.bob, ranged) : null;
   if (weapon) {
     const k = swinging && p.act !== 'hurl' ? swingPose(g, h) : p.melee === 'maul' ? { a: h.a * 1.05, dx: h.dx * 1.2, dy: h.dy - 5, front: h.front } : p.melee === 'cleaver' ? { a: h.a + 0.5, dx: h.dx + 2, dy: h.dy - 4, front: h.front } : h;
     r.spr(weapon, p.x, p.y, p.z, {
@@ -560,8 +626,11 @@ export function drawPlayer(g: Game) {
     });
   }
   // Ranged weapon rides on the back or in the off hand.
-  const ranged = p.ranged === 'xbow' ? s.xbow : p.ranged === 'pistol' ? s.pistol : p.ranged === 'gonne' ? s.gonne : s.caster;
-  if (ranged) r.spr(ranged, p.x, p.y, p.z, { flip, dx: flip ? -2 : 2, dy: -18 - q.bob, bias: -2, a: 0.9 });
+  if (ranged && rp) r.spr(ranged, p.x, p.y, p.z, {
+    rot: rp.a, dx: rp.dx, dy: rp.dy, bias: rp.front ? 1.5 : -2,
+    a: lerp(0.9, 1, rp.raise), flip: false, self: p.ranged === 'caster' ? 0.25 : 0,
+    flash: rp.kick * 0.35,
+  });
   const blink = p.inv > 0 && p.dashT <= 0 && p.flash <= 0 && Math.floor(g.time * 22) % 2 === 0;
   r.spr(s[name], p.x, p.y, p.z + q.bob, { flip, tilt: q.tilt, wave: q.wave, amp: q.amp, step: q.step, flash: p.flash > 0 ? 1 : 0, a: blink ? 0.5 : 1, self: 0.2 });
 
@@ -589,4 +658,19 @@ export function drawPlayer(g: Game) {
   const glowCol: RGB = p.melee === 'flail' ? (p.rot >= ROT_TAINT ? [0.5, 0.68, 0.28] : [1, 0.58, 0.22]) : p.melee === 'hammer' || p.melee === 'maul' ? [1, 0.72, 0.36] : [0.82, 0.88, 0.98];
   r.halo(p.cx, p.cy, p.cz, swinging ? 30 : 16, glowCol, swinging ? 0.5 : 0.26);
   if (p.melee === 'flail' && swinging && Math.random() < 0.3) burst(g, p.cx + rand(-4, 4), p.cy, p.cz, 1, 'spark', 20);
+
+  if (ranged && rp && rp.kick > 0) {
+    const k = rp.kick;
+    const col: RGB = p.ranged === 'pistol' ? hex('#ffd08a') : p.ranged === 'gonne' ? hex('#ff9f3d') : p.ranged === 'caster' ? hex('#e2f09a') : hex('#dce8ff');
+    const mx = isoX(p.x, p.y) + rp.muzzleDx;
+    const my = isoY(p.x, p.y, p.z) + rp.muzzleDy;
+    const dx = rp.dirX;
+    const dy = rp.dirY;
+    const sx = -dy;
+    const sy = dx;
+    r.halo(p.x, p.y, p.z, 18, col, 0.55 * k, rp.muzzleDx, rp.muzzleDy);
+    r.fdot(mx - 1, my - 1, 3, 3, col, k);
+    r.stroke(mx - dx * 4, my - dy * 4, mx + dx * 10 * k, my + dy * 10 * k, 1, 1, hex('#fff2b8'), 0.8 * k);
+    r.stroke(mx - sx * 4 * k, my - sy * 4 * k, mx + sx * 4 * k, my + sy * 4 * k, 1, 1, col, 0.75 * k);
+  }
 }

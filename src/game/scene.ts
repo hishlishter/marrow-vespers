@@ -50,7 +50,7 @@ export function drawScene(g: Game, camX: number, camY: number) {
       const id = q.k === 'melee' ? (l.melee ?? 'flail') : q.k === 'ranged' ? (l.ranged ?? 'xbow') : (l.vow ?? 'none');
       const icon = s[HUB_ICONS[id] ?? 'rosary'] ?? s.reliquary;
       r.halo(q.x, q.y, z + 10, 30, q.k === 'vow' ? [0.82, 0.94, 0.72] : GOLDEN, 0.42);
-      r.glow(icon, q.x, q.y, z, { bias: 34, py: 13 });
+      r.glow(icon, q.x, q.y, z, { bias: 34, px: icon.w * 0.5, py: icon.h * 0.5 });
     }
   }
   for (const f of g.foes) (f.b ? drawBoss : drawFoe)(g, f);

@@ -349,6 +349,11 @@ export interface Player {
   ranged: RangedKind;
   /** Ranged cooldown. */
   shotT: number;
+  /** Presentation-only ranged raise, shot age, aim and reload duration. */
+  rangedRaise: number;
+  rangedT: number;
+  rangedAim: number;
+  rangedCd: number;
   t: number;
   charge: number;
   chain: number;

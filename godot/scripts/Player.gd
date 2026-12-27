@@ -46,6 +46,11 @@ var slam_full := false
 
 var shoot_cd := 0.0
 var kick_flash := 0.0
+## Ranged presentation state. These values never affect firing or damage.
+var ranged_raise := 0.0
+var ranged_t := 99.0
+var ranged_aim := 0.0
+var ranged_cd := 0.0
 var dash_cd := 0.0
 var dash_t := 0.0
 var dash_n := 1
@@ -110,6 +115,11 @@ func reset_room(dash_steps: int) -> void:
 	trail.clear()
 	slam_t = -1.0
 	slam_aim = face
+	kick_flash = 0.0
+	ranged_raise = 0.0
+	ranged_t = 99.0
+	ranged_aim = face
+	ranged_cd = 0.0
 
 
 func hand_screen() -> Vector2:
@@ -132,6 +142,7 @@ func update(g, dt: float) -> void:
 	shoot_cd = maxf(0.0, shoot_cd - dt)
 	dash_cd = maxf(0.0, dash_cd - dt)
 	kick_flash = maxf(0.0, kick_flash - dt)
+	ranged_t = minf(ranged_t + dt, 10.0)
 	if slam_t >= 0.0:
 		slam_t += dt
 	# Ghosts.
@@ -144,6 +155,7 @@ func update(g, dt: float) -> void:
 
 	if dead:
 		dead_t += dt
+		ranged_raise = move_toward(ranged_raise, 0.0, dt * 8.0)
 		return
 
 	var mods: Dictionary = g.mods
@@ -178,6 +190,9 @@ func update(g, dt: float) -> void:
 	var melee_down := melee_held and not _prev_melee
 	var ranged_held := Input.is_action_pressed("ranged") and not blocked
 	var ranged_down := ranged_held and not _prev_ranged
+	# Keep the last shot direction while the weapon is being lowered again.
+	if ranged_held and (act == "none" or act == "recover" or act == "whirl"):
+		ranged_aim = face
 	var dash_down := Input.is_action_pressed("dash") and not blocked and not _prev_dash
 	var rite_down := Input.is_action_pressed("rite") and not blocked and not _prev_rite
 
@@ -214,6 +229,7 @@ func update(g, dt: float) -> void:
 	if shoot_cd <= 0.0:
 		if ranged_down or (ranged_held and (act == "none" or act == "whirl" or act == "wind")):
 			shoot_cd = float(WeaponData.ranged(g.ranged_id).cd) / maxf(0.2, float(mods.fireRate))
+			ranged_cd = shoot_cd
 			g.fire_ranged(self, face)
 
 	# ----------------------------------------------------------------- melee
@@ -356,6 +372,15 @@ func update(g, dt: float) -> void:
 		if float(q.t) < 0.15:
 			keep.append(q)
 	trail = keep
+
+	# Raise the ranged weapon while aiming, keep it up briefly after a shot,
+	# then let it settle back onto the monk's back.
+	var ranged_wanted := ranged_held and (act == "none" or act == "recover" or act == "whirl")
+	if ranged_t < 0.22:
+		ranged_wanted = true
+	var raise_target := 1.0 if ranged_wanted else 0.0
+	var raise_speed := 9.0 if raise_target > ranged_raise else 5.0
+	ranged_raise = move_toward(ranged_raise, raise_target, dt * raise_speed)
 
 	_prev_melee = melee_held
 	_prev_ranged = ranged_held
