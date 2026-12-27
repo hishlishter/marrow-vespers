@@ -1,7 +1,7 @@
 class_name Hub
 extends RefCounted
-## The Armoury ("Придел"): a walkable isometric room with three altars
-## (melee rack, ranged rack, vow lectern) and the north gate into the night.
+## The Armoury ("Придел"): eight weapon pedestals, the loadout bar and the
+## north gate into the night. Weapon pedestals open with the interact action.
 
 const VIEW_W := 640.0
 const VIEW_H := 360.0
@@ -21,9 +21,6 @@ var sel_vow := ""
 var toasts: Array = []
 var gate_cd := 0.0
 var _prev_enter := false
-## An altar re-arms for auto-opening only after the monk steps well away
-## from it (> 94 px), the same rule as the web build.
-var armed: Dictionary = {"melee": true, "ranged": true, "vow": true}
 ## Hour to start from once the monk walks through the north gate.
 var from_hour := 0
 
@@ -37,7 +34,6 @@ func _init(main_ref = null) -> void:
 func build() -> void:
 	sync_loadout()
 	toasts.clear()
-	armed = {"melee": true, "ranged": true, "vow": true}
 	room = RoomData.build({"id": -1, "kind": "hub", "links": {}, "step": 0, "cleared": true}, 0, 0, rng)
 	player = Player.new()
 	player.x = room.w * 0.5
@@ -80,11 +76,6 @@ func pick_vow(id: String) -> void:
 	Save.set_loadout(sel_melee, sel_ranged, sel_vow)
 	close_panel()
 	Sfx.play("relic" if sel_vow != "" else "pick", 1.0, 0.9)
-
-
-func disarm_altar(kind: String) -> void:
-	if kind == "melee" or kind == "ranged" or kind == "vow":
-		armed[kind] = false
 
 
 func ready() -> bool:
@@ -147,24 +138,17 @@ func update(dt: float) -> void:
 		var hs := player.hand_screen()
 		player.ca = atan2(Iso.iso_y(player.cx, player.cy, player.cz) - hs.y, Iso.iso_x(player.cx, player.cy) - hs.x)
 
-		# Walking up to an altar opens its panel. It stays closed after Back
-		# until the monk has stepped well away from it.
-		var hit := -1
+		# Pedestals are deliberate interactions: walking past one does not
+		# open a menu. E/F opens the weapon rack at the nearest pedestal.
 		var near := -1
 		for i in room.hub.spots.size():
 			var sp: Dictionary = room.hub.spots[i]
 			var d := Vector2(player.x, player.y).distance_to(Vector2(float(sp.x), float(sp.y)))
-			var kind := str(sp.k)
-			if d > 94.0:
-				armed[kind] = true
-			if d < 60.0 and near < 0:
+			if d < 64.0 and near < 0:
 				near = i
-			if d < 58.0 and hit < 0 and bool(armed.get(kind, true)):
-				hit = i
 		near_spot = near
-		if hit >= 0:
-			armed[str(room.hub.spots[hit].k)] = false
-			active_spot = hit
+		if Input.is_action_just_pressed("interact") and near_spot >= 0:
+			active_spot = near_spot
 			Sfx.play("ui", 1.0, 0.7)
 		# The north gate.
 		var ex: float = float(room.hub.exit.x)

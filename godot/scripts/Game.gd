@@ -214,11 +214,32 @@ func load_room(p_node: Dictionary, from_dir: String) -> void:
 	node.seen = true
 	for d in node.links:
 		var other: Dictionary = nodes[int(node.links[d])]
+		# The basement is not known until the bishop's exit is revealed.
+		if str(node.kind) == "boss" and str(other.kind) == "basement" and not bool(node.get("cleared", false)):
+			continue
 		other.seen = true
 	var rr := Iso.Rng.new(hash("%d:%d:%d:%d" % [hour, loop, node_id, 7919]) & 0x7FFFFFFF)
 	room = RoomData.build(node, hour, loop, rr)
+	# Link metadata is filled by Game because RoomData only receives the node,
+	# not the complete floor graph. The basement door stays hidden until the
+	# bishop is actually dead.
+	for d in room.doors:
+		var target: Dictionary = nodes[int(d.to)]
+		d["target_kind"] = str(target.kind)
+		if room.kind == "boss" and str(target.kind) == "basement":
+			d["hidden"] = not bool(node.get("cleared", false))
+			d["open"] = bool(node.get("cleared", false))
+			# The visible arch is decorative; the staircase owns the transition.
+			# This prevents the door trigger from bypassing staircase arming.
+			d["stairs_only"] = true
+	if room.kind == "basement":
+		room.exit = {"x": room.w * 0.5, "y": room.h * 0.22, "kind": "victory", "finish": true, "dir": "n"}
 	locked = room.kind in ["combat", "warden", "boss"] and not bool(node.cleared)
 	set_doors(not locked)
+	if room.kind == "boss" and bool(node.get("cleared", false)):
+		_reveal_boss_exit()
+	elif room.kind == "warden" and bool(node.get("cleared", false)):
+		_reveal_warden_exit()
 	var pos := Vector2(room.w * 0.5, room.h - 96.0)
 	if from_dir != "":
 		var od: String = Dungeon.OPPOSITE[from_dir]
@@ -232,8 +253,19 @@ func load_room(p_node: Dictionary, from_dir: String) -> void:
 		pos = room.resolve(pos, Player.R)
 	player.x = pos.x
 	player.y = pos.y
+	# A staircase is armed only after the player has had a chance to leave the
+	# entry threshold. In particular, returning from the basement must not
+	# immediately send the player back down the stairs.
+	if not room.exit.is_empty():
+		room.exit["armed"] = _dist(pos.x, pos.y, float(room.exit.x), float(room.exit.y)) > 76.0
 	player.z = 0.0
 	player.face = -PI * 0.5 if from_dir == "" else _face_inward(from_dir)
+	# Update the hand anchor with the new facing immediately; the first rendered
+	# frame after a door transition must not retain the previous room's pose.
+	player.look = Iso.octant(player.face)
+	var spawn_look: Array = Player.LOOKS[player.look]
+	player.flip = bool(spawn_look[1])
+	player.hand = Vector2(float(spawn_look[2]), float(spawn_look[3]))
 	player.reset_room(int(mods.steps))
 	player.dead = false
 	player.dead_t = 0.0
@@ -267,26 +299,27 @@ func load_room(p_node: Dictionary, from_dir: String) -> void:
 			Sfx.play("roar", 0.6, 0.9)
 		else:
 			wave_timer = 0.55
-	# Relic rooms offer their three relics the first time they are entered.
-	if room.kind == "relic" and not bool(node.get("relic_used", false)):
-		node["relic_used"] = true
-		pending_relic = roll_relics(3)
+	# Relic choices are deliberately not granted on entry. The central table
+	# is touched and opened with the interact action (see interact()).
 	fade = 1.0
 	snap_cam()
+	if room.kind == "basement" and not bool(node.get("basement_announced", false)):
+		node["basement_announced"] = true
+		toast("basementName", "basementSub", "gold")
 
 
 func _face_inward(from_dir: String) -> float:
-	# Player came in through this room's door (from_dir is the door of the PREVIOUS room).
-	# Facing toward the room centre.
+	# from_dir is the door in the PREVIOUS room. The player enters the new
+	# room through its opposite door, so face away from that entry threshold.
 	match from_dir:
 		"n":
-			return PI * 0.5
-		"s":
 			return -PI * 0.5
+		"s":
+			return PI * 0.5
 		"e":
-			return PI
-		"w":
 			return 0.0
+		"w":
+			return PI
 	return -PI * 0.5
 
 
@@ -425,19 +458,31 @@ func update_room(dt: float) -> void:
 	for q in room.pools:
 		if _dist(player.x, player.y, float(q.x), float(q.y)) < float(q.r):
 			add_rot(9.0 * dt)
-	# Chapel altar: walk up to it to open the panel.
-	if room.kind == "chapel" and not room.altar.is_empty() and not bool(room.altar.get("used", false)):
-		var ad := _dist(player.x, player.y, float(room.altar.x), float(room.altar.y))
-		if ad < 56.0 and bool(room.altar.get("armed", true)):
-			room.altar["armed"] = false
-			pending_chapel = true
-		elif ad > 86.0:
-			room.altar["armed"] = true
-	# The gate that opens after a warden falls.
+	# Central tables are touched, not automatic reward dispensers. The player
+	# must stand beside one and press E/F to open its panel.
+	if room.kind == "relic" or room.kind == "chapel":
+		if not room.altar.is_empty():
+			var ad := _dist(player.x, player.y, float(room.altar.x), float(room.altar.y))
+			room.altar["touched"] = ad < 64.0
+			if room.kind == "chapel" and ad > 86.0:
+				room.altar["armed"] = true
+	if Input.is_action_just_pressed("interact") and interact():
+		return
+	# The gate that opens after a warden falls, the boss's staircase, and the
+	# final staircase in the basement all use the same proximity trigger.
 	if not room.exit.is_empty():
-		if _dist(player.x, player.y, float(room.exit.x), float(room.exit.y)) < 44.0:
+		var exit_data: Dictionary = room.exit.duplicate()
+		var exit_distance := _dist(player.x, player.y, float(exit_data.x), float(exit_data.y))
+		if not bool(room.exit.get("armed", true)) and exit_distance > 76.0:
+			room.exit["armed"] = true
+		if bool(room.exit.get("armed", true)) and exit_distance < 44.0:
 			room.exit = {}
-			hour_advance()
+			if bool(exit_data.get("finish", false)):
+				finish_run(true)
+			elif exit_data.has("to"):
+				enter_node(int(exit_data.to), str(exit_data.get("dir", "")))
+			else:
+				hour_advance()
 			return
 	# Doors.
 	if not locked:
@@ -485,7 +530,7 @@ func _clear_room() -> void:
 	var gain := 60 * stage
 	if room.kind == "warden":
 		gain = 250 * stage
-		room.exit = {"x": room.w * 0.5, "y": 34.0 + 30.0}
+		_reveal_warden_exit()
 		add_fx({"kind": "ring", "x": room.w * 0.5, "y": 60.0, "z": 16.0, "dur": 1.6, "r": 10.0, "r1": 120.0, "color": Color(1.0, 0.82, 0.45)})
 	if not hurt_this_room:
 		gain += 120 * stage
@@ -678,6 +723,60 @@ func nearest_cold_candle(x: float, y: float) -> Dictionary:
 
 # -------------------------------------------------------------- relics/chapel
 
+## The central table is a proximity interaction, never an on-entry reward.
+func near_altar() -> Dictionary:
+	if room == null or room.altar.is_empty():
+		return {}
+	if room.kind != "relic" and room.kind != "chapel":
+		return {}
+	if _dist(player.x, player.y, float(room.altar.x), float(room.altar.y)) > 64.0:
+		return {}
+	return room.altar
+
+
+func interact() -> bool:
+	var table := near_altar()
+	if table.is_empty():
+		return false
+	if room.kind == "relic":
+		if bool(node.get("relic_used", false)) or not pending_relic.is_empty():
+			return false
+		pending_relic = roll_relics(3)
+		if pending_relic.is_empty():
+			# There is nothing left to offer, so do not leave a dead interaction
+			# prompting the player on every visit.
+			node["relic_used"] = true
+			room.altar["used"] = true
+			return false
+		Sfx.play("ui", 1.0, 0.7)
+		return true
+	if room.kind == "chapel":
+		if bool(room.altar.get("used", false)):
+			return false
+		room.altar["armed"] = false
+		pending_chapel = true
+		Sfx.play("ui", 1.0, 0.7)
+		return true
+	return false
+
+
+func interaction_hint() -> String:
+	if room == null:
+		return ""
+	var table := near_altar()
+	if not table.is_empty():
+		if room.kind == "relic" and not bool(node.get("relic_used", false)):
+			return Loc.t("relicTableHint")
+		if room.kind == "chapel" and not bool(room.altar.get("used", false)):
+			return Loc.t("chapelTableHint")
+	if not room.exit.is_empty() and _dist(player.x, player.y, float(room.exit.x), float(room.exit.y)) < 76.0:
+		if bool(room.exit.get("finish", false)):
+			return Loc.t("basementExitHint")
+		if room.exit.has("to"):
+			return Loc.t("basementDoorHint")
+	return ""
+
+
 func roll_relics(n: int) -> Array:
 	var pool: Array = []
 	for r in Content.RELICS:
@@ -698,6 +797,18 @@ func relic_cost(id: String) -> int:
 	return int(round(float(Content.relic_by_id(id).rot) * float(mods.vowRot)))
 
 
+func _consume_relic_table() -> void:
+	# The table is spent when the player resolves the offer, not merely when it
+	# is opened. RoomData is rebuilt on entry, so persist the same state on the
+	# floor node as well as on the current altar.
+	if room == null or room.kind != "relic":
+		return
+	if not node.is_empty():
+		node["relic_used"] = true
+	if not room.altar.is_empty():
+		room.altar["used"] = true
+
+
 func choose_relic(id: String) -> void:
 	if id == "":
 		skip_relic()
@@ -705,6 +816,7 @@ func choose_relic(id: String) -> void:
 	if not pending_relic.has(id):
 		return
 	pending_relic = []
+	_consume_relic_table()
 	relics.append(id)
 	rebuild_mods()
 	if id == "rib":
@@ -716,6 +828,8 @@ func choose_relic(id: String) -> void:
 
 
 func skip_relic() -> void:
+	if not pending_relic.is_empty():
+		_consume_relic_table()
 	pending_relic = []
 	add_rot(-25.0)
 	if player.hp < float(player.max_hp) - 0.01:
@@ -729,6 +843,9 @@ func chapel_action(kind: String) -> void:
 	var ay := float(room.altar.get("y", room.h * 0.5))
 	if kind != "" and not room.altar.is_empty():
 		room.altar["used"] = true
+		# RoomData is rebuilt on entry; persist a spent chapel blessing on the
+		# floor node so leaving and returning cannot grant it again.
+		node["chapel_used"] = true
 	match kind:
 		"confess":
 			add_rot(-60.0)
@@ -1179,7 +1296,7 @@ func _boss_zero(e: Enemy) -> void:
 
 
 func boss_slain() -> void:
-	if pending_won:
+	if room == null or room.kind != "boss" or bool(node.get("cleared", false)) or not room.exit.is_empty():
 		return
 	node.cleared = true
 	locked = false
@@ -1187,8 +1304,38 @@ func boss_slain() -> void:
 	score += int(2500.0 * (loop + 1) + maxf(0.0, player.hp) * 200.0)
 	if not hurt_this_room:
 		score += 500
-	dawn = 0.001
-	finish_run(true)
+	_reveal_boss_exit()
+	toast("basementOpenT", "basementOpenS", "gold")
+	Sfx.play("gate", 0.8, 0.85)
+
+
+## The warden's exit is part of the cleared-room state, not just a one-frame
+## reward. Recreate it whenever a cleared warden room is loaded again.
+func _reveal_warden_exit() -> void:
+	if room == null or room.kind != "warden":
+		return
+	var exit_x := room.w * 0.5
+	var exit_y := 34.0 + 30.0
+	room.exit = {"x": exit_x, "y": exit_y, "armed": _dist(player.x, player.y, exit_x, exit_y) > 76.0}
+
+
+## Reveals the previously hidden north door and puts a real staircase beside
+## it. Walking onto that staircase enters the separate basement room.
+func _reveal_boss_exit() -> void:
+	if room == null or room.kind != "boss":
+		return
+	for d in room.doors:
+		if str(d.get("target_kind", "")) != "basement":
+			continue
+		d["hidden"] = false
+		d["open"] = true
+		nodes[int(d.to)].seen = true
+		var dir := str(d.dir)
+		var p := room.inward_point_of(dir, 34.0)
+		p = room.resolve(p, Player.R)
+		room.exit = {"x": p.x, "y": p.y, "kind": "stairs", "to": int(d.to), "dir": dir, "armed": _dist(player.x, player.y, p.x, p.y) > 76.0}
+		add_fx({"kind": "ring", "x": p.x, "y": p.y, "z": 12.0, "dur": 1.4, "r": 12.0, "r1": 100.0, "color": Color(1.0, 0.82, 0.45)})
+		return
 
 
 func hurt_player(dmg: float, fx_x: float = NAN, fy: float = NAN) -> bool:
@@ -1261,6 +1408,8 @@ func _hour_label() -> String:
 func finish_run(won: bool) -> void:
 	if pending_won:
 		return
+	if won:
+		dawn = 0.001
 	_record(won)
 	pending_won = true
 

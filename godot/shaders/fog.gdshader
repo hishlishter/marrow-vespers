@@ -6,6 +6,7 @@ render_mode unshaded, blend_mix;
 
 uniform float u_time = 0.0;
 uniform float u_mist = 0.0;
+uniform float u_cave = 0.0;
 uniform vec4 u_fog : source_color = vec4(0.26, 0.17, 0.34, 1.0);
 uniform float u_aspect = 1.777;
 
@@ -47,7 +48,12 @@ void fragment() {
 	vec2 c = (UV - vec2(0.5)) * vec2(1.0, 1.12);
 	float edge = smoothstep(0.30, 0.74, length(c));
 	float low = smoothstep(0.25, 1.0, UV.y);
+	float cave = u_cave * u_mist;
 	float amt = (0.035 + 0.13 * wisps * (0.6 + 0.4 * n3) + 0.13 * edge + 0.045 * low) * u_mist;
+	// The cave variant is denser at the rim and darker overall, reducing
+	// visibility without hiding the player's immediate candlelight completely.
+	amt += cave * (0.09 + 0.17 * edge + 0.055 * low + 0.045 * wisps);
 	vec3 col = mix(u_fog.rgb * 0.70, u_fog.rgb * 1.22, wisps);
-	COLOR = vec4(col, clamp(amt, 0.0, 0.6));
+	col *= 1.0 - 0.30 * cave;
+	COLOR = vec4(col, clamp(amt, 0.0, 0.72));
 }

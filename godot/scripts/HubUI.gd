@@ -1,6 +1,7 @@
 class_name HubUI
 extends RefCounted
-## The Armoury interface: the three altar panels and the standing bottom bar.
+## The Armoury interface: individual pedestal cards, racks from the loadout
+## bar, the vow panel and the standing bottom bar.
 
 
 static func _weapon_icon(id: String, slot: String) -> String:
@@ -35,7 +36,7 @@ static func _chosen_mark(u: UIKit, rect: Rect2, footer: bool = false) -> void:
 	Style.text(u.ci, fh, Vector2(rect.end.x - 8.0, ty), label, 11, Style.FLAME, 2, true)
 
 
-static func draw_altar(u: UIKit, hub: Hub, kind: String, focus_id: String) -> void:
+static func draw_altar(u: UIKit, hub: Hub, kind: String, focus_id: String, weapon_id: String = "") -> void:
 	u.scrim(0.82)
 	var fb := Fonts.body()
 	var fh := Fonts.head()
@@ -43,14 +44,21 @@ static func draw_altar(u: UIKit, hub: Hub, kind: String, focus_id: String) -> vo
 	var x := roundf((u.vp.x - w) * 0.5)
 	var heading := Loc.t("hubPickMelee") if kind == "melee" else (Loc.t("hubPickRanged") if kind == "ranged" else Loc.t("hubPickVow"))
 	var place := Loc.t("hubAltarMelee") if kind == "melee" else (Loc.t("hubAltarRanged") if kind == "ranged" else Loc.t("hubAltarVow"))
+	var single_weapon := kind != "vow" and weapon_id != "" and Content.WEAPONS.has(weapon_id) and str(Content.WEAPONS[weapon_id].slot) == kind
+	if single_weapon:
+		heading = Loc.s(Content.WEAPONS[weapon_id].name)
 	Style.text(u.ci, fb, Vector2(x + 2.0, 9.0), place, 9, Style.DUST, 0, false)
 	u.rubric(fh, Vector2(x, 23.0), heading, 23, Style.BONE)
 	u.bone_rule(x, x + w, 53.0)
 	var top := 63.0
 	var bottom := u.vp.y - 32.0
 	var gap := 7.0
-	var cols := 5 if kind == "vow" else 4
+	var cols := 5 if kind == "vow" else (1 if single_weapon else 4)
 	var cw := (w - gap * float(cols - 1)) / float(cols)
+	var card_x := x
+	if single_weapon:
+		cw = minf(300.0, w)
+		card_x = x + (w - cw) * 0.5
 	var ch := bottom - top
 	if kind == "vow":
 		var vals := []
@@ -60,7 +68,7 @@ static func draw_altar(u: UIKit, hub: Hub, kind: String, focus_id: String) -> vo
 		for i in vals.size():
 			var id := str(vals[i].id)
 			var v: Dictionary = vals[i].v
-			var rect := Rect2(x + float(i) * (cw + gap), top, cw, ch)
+			var rect := Rect2(card_x + float(i) * (cw + gap), top, cw, ch)
 			var cid := "altar_vow_" + (id if id != "" else "none")
 			var hov := u.hit(cid, rect)
 			var selected: bool = hub.sel_vow == id
@@ -82,11 +90,13 @@ static func draw_altar(u: UIKit, hub: Hub, kind: String, focus_id: String) -> vo
 				Style.wrapped(u.ci, fb, Vector2(rect.position.x + 7.0, ty), Loc.t("hubVowNoneText"), 9, Style.DUST, cw - 14.0, 1, 0, false)
 	else:
 		var ids: Array = Content.MELEE if kind == "melee" else Content.RANGED
+		if single_weapon:
+			ids = [weapon_id]
 		var chosen := hub.sel_melee if kind == "melee" else hub.sel_ranged
 		for i in ids.size():
 			var id := str(ids[i])
 			var wd: Dictionary = Content.WEAPONS[id]
-			var rect := Rect2(x + float(i) * (cw + gap), top, cw, ch)
+			var rect := Rect2(card_x + float(i) * (cw + gap), top, cw, ch)
 			var cid := "altar_%s_%s" % [kind, id]
 			var hov := u.hit(cid, rect)
 			var selected := chosen == id
@@ -173,10 +183,14 @@ static func draw_bar(u: UIKit, hub: Hub, focus_id: String) -> void:
 	var hint := Loc.t("hubHint")
 	if near_kind == "exit":
 		hint = Loc.t("hubEnterKeyHint") if ready else Loc.t("hubNeed")
-	elif near_kind == "melee":
-		hint = Loc.t("hubAltarMelee")
-	elif near_kind == "ranged":
-		hint = Loc.t("hubAltarRanged")
+	elif near_kind == "melee" or near_kind == "ranged":
+		if hub.near_spot >= 0 and hub.near_spot < hub.room.hub.spots.size():
+			var sp: Dictionary = hub.room.hub.spots[hub.near_spot]
+			var wid := str(sp.get("id", ""))
+			if Content.WEAPONS.has(wid):
+				hint = Loc.fmt_t("hubPedestalHint", {"name": Loc.s(Content.WEAPONS[wid].name)})
+			else:
+				hint = Loc.t("hubInteract")
 	elif near_kind == "vow":
 		hint = Loc.t("hubAltarVow")
 	var hint_w := minf(460.0, u.vp.x - 40.0)

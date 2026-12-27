@@ -47,7 +47,7 @@ var slam_full := false
 var shoot_cd := 0.0
 var kick_flash := 0.0
 ## Ranged presentation state. These values never affect firing or damage.
-var ranged_raise := 0.0
+var ranged_raise := 1.0
 var ranged_t := 99.0
 var ranged_aim := 0.0
 var ranged_cd := 0.0
@@ -116,7 +116,8 @@ func reset_room(dash_steps: int) -> void:
 	slam_t = -1.0
 	slam_aim = face
 	kick_flash = 0.0
-	ranged_raise = 0.0
+	# The ranged weapon stays in the right hand, including while idle.
+	ranged_raise = 1.0
 	ranged_t = 99.0
 	ranged_aim = face
 	ranged_cd = 0.0
@@ -155,7 +156,8 @@ func update(g, dt: float) -> void:
 
 	if dead:
 		dead_t += dt
-		ranged_raise = move_toward(ranged_raise, 0.0, dt * 8.0)
+		# The weapon remains in the hand even during the death presentation.
+		ranged_raise = 1.0
 		return
 
 	var mods: Dictionary = g.mods
@@ -373,14 +375,9 @@ func update(g, dt: float) -> void:
 			keep.append(q)
 	trail = keep
 
-	# Raise the ranged weapon while aiming, keep it up briefly after a shot,
-	# then let it settle back onto the monk's back.
-	var ranged_wanted := ranged_held and (act == "none" or act == "recover" or act == "whirl")
-	if ranged_t < 0.22:
-		ranged_wanted = true
-	var raise_target := 1.0 if ranged_wanted else 0.0
-	var raise_speed := 9.0 if raise_target > ranged_raise else 5.0
-	ranged_raise = move_toward(ranged_raise, raise_target, dt * raise_speed)
+	# Presentation only: the ranged weapon is always held in the right hand.
+	# Recoil and reload are layered on top of that permanent pose by WorldView.
+	ranged_raise = 1.0
 
 	_prev_melee = melee_held
 	_prev_ranged = ranged_held

@@ -54,7 +54,7 @@ const STR := {
 	"back": {"ru": "Назад", "en": "Back"},
 	"move": {"ru": "Движение", "en": "Move"},
 	"moveKey": {"ru": "WASD или стрелки", "en": "WASD or arrows"},
-	"moveText": {"ru": "Идти по комнате.", "en": "Walk the room."},
+	"moveText": {"ru": "Идти по комнате. У центрального стола нажми E.", "en": "Walk the room. Press E at the central table."},
 	"meleeKey": {"ru": "J или левая кнопка мыши", "en": "J or left click"},
 	"meleeText": {"ru": "Ударь выбранным оружием ближнего боя. Удерживай для особого приёма — у каждого оружия он свой.", "en": "Strike with your melee weapon. Hold for its special move — each weapon has its own."},
 	"rangedKey": {"ru": "K или правая кнопка мыши", "en": "K or right click"},
@@ -70,7 +70,7 @@ const STR := {
 	"rotName": {"ru": "Скверна", "en": "Corruption"},
 	"rotText": {"ru": "После 40 ты бьёшь сильнее. После 70 — намного сильнее, и каждая рана считается за две. На 100 ты навсегда теряешь свечу жизни.", "en": "Past 40 you hit harder. Past 70 you hit much harder and every wound counts twice. At 100 you lose a candle of life for good."},
 	"relicsName": {"ru": "Мощи", "en": "Relics"},
-	"relicsText": {"ru": "Каждая кость делает тебя сильнее и сквернее. Их можно оставить лежать.", "en": "Each bone makes you stronger and more corrupt. You may leave them where they lie."},
+	"relicsText": {"ru": "Каждая кость делает тебя сильнее и сквернее. Подойди к центральному столу и нажми E, чтобы выбрать мощи; вход в комнату ничего не выдаёт автоматически.", "en": "Each bone makes you stronger and more corrupt. Approach the central table and press E to choose relics; entering the room grants nothing automatically."},
 	"scoresTitle": {"ru": "Лучшие ночи", "en": "High scores"},
 	"colScore": {"ru": "Очки", "en": "Score"},
 	"colReached": {"ru": "Дошёл", "en": "Reached"},
@@ -153,7 +153,16 @@ const STR := {
 	"fogToggle": {"ru": "Туман", "en": "Fog"},
 	"fogOn": {"ru": "Туман вкл", "en": "Fog on"},
 	"fogOff": {"ru": "Туман выкл", "en": "Fog off"},
-	"hubHint": {"ru": "Подойди к алтарям, чтобы выбрать одно оружие ближнего боя, одно — дальнего, и обет. Затем войди во врата на севере.", "en": "Step up to the altars to choose one melee weapon, one ranged weapon and a vow. Then enter the gate to the north."},
+	"hubHint": {"ru": "Подойди к пьедесталу и нажми E, чтобы выбрать оружие. Обет доступен на панели снаряжения; затем войди во врата на севере.", "en": "Stand by a pedestal and press E to choose a weapon. The vow is available in the loadout bar; then enter the north gate."},
+	"hubPedestalHint": {"ru": "{name} · E — открыть", "en": "{name} · E — open"},
+	"relicTableHint": {"ru": "E — взять мощи со стола", "en": "E — take relics from the table"},
+	"chapelTableHint": {"ru": "E — поклониться столу", "en": "E — kneel at the table"},
+	"basementDoorHint": {"ru": "Лестница ведёт в подвал", "en": "The stairs lead to the basement"},
+	"basementExitHint": {"ru": "Подняться к рассвету", "en": "Climb towards the dawn"},
+	"basementOpenT": {"ru": "Открылся проход в подвал", "en": "A passage to the basement opens"},
+	"basementOpenS": {"ru": "За дверью видна лестница вниз.", "en": "Stairs descend beyond the door."},
+	"basementName": {"ru": "Подвал", "en": "The Basement"},
+	"basementSub": {"ru": "Холодная лестница ведёт к рассвету.", "en": "The cold stairs lead towards the dawn."},
 	"hubReady": {"ru": "Ты готов войти в ночь.", "en": "You are ready to enter the night."},
 	"hubNeed": {"ru": "Нужно выбрать оружие ближнего и дальнего боя.", "en": "Choose one melee and one ranged weapon first."},
 	"hubChosen": {"ru": "Выбрано", "en": "Chosen"},
@@ -163,7 +172,7 @@ const STR := {
 	"hubNeedMore": {"ru": "Сначала выбери оба оружия", "en": "Choose both weapons first"},
 	"hubAltarMelee": {"ru": "Оружейная стойка", "en": "Weapon rack"},
 	"hubAltarRanged": {"ru": "Стойка дальнобоя", "en": "Ranged rack"},
-	"hubAltarVow": {"ru": "Аналой обетов", "en": "Vow lectern"},
+	"hubAltarVow": {"ru": "Обет", "en": "Vow"},
 	"hubGate": {"ru": "Врата в ночь", "en": "Gate into the night"},
 	"hubStepCloser": {"ru": "Подойди ближе", "en": "Step closer"},
 	"hubPicked": {"ru": "Выбрано", "en": "Chosen"},
@@ -284,7 +293,7 @@ func _setup_input() -> void:
 	_add_action("mv_left", [KEY_A, KEY_LEFT])
 	_add_action("mv_right", [KEY_D, KEY_RIGHT])
 	_add_action("melee", [KEY_J, KEY_Z], [MOUSE_BUTTON_LEFT])
-	_add_action("ranged", [KEY_K, KEY_X, KEY_E], [MOUSE_BUTTON_RIGHT])
+	_add_action("ranged", [KEY_K, KEY_X], [MOUSE_BUTTON_RIGHT])
 	_add_action("dash", [KEY_SPACE, KEY_C])
 	_add_action("rite", [KEY_L, KEY_V])
 	_add_action("interact", [KEY_E, KEY_F])

@@ -14,17 +14,21 @@ const BODY := {
 	"throne": {"w": 58.0, "h": 40.0, "hp": 0, "spr": "throne"},
 	"urn": {"w": 15.0, "h": 15.0, "hp": 1, "spr": "urn"},
 	"heap": {"w": 38.0, "h": 32.0, "hp": 2, "spr": "heap"},
+	"pedestal": {"w": 38.0, "h": 30.0, "hp": 0, "spr": "pedestal"},
 }
 
 ## Lengths of the northern and western wall, in columns.
 const SIZES := {
-	"hub": [[368.0, 280.0]],
-	"start": [[384.0, 320.0]],
-	"combat": [[448.0, 320.0], [512.0, 320.0], [384.0, 384.0], [448.0, 384.0], [576.0, 320.0], [384.0, 448.0]],
-	"relic": [[320.0, 320.0]],
-	"chapel": [[320.0, 320.0]],
-	"warden": [[512.0, 384.0], [448.0, 448.0]],
-	"boss": [[512.0, 448.0]],
+	# The armoury is the one deliberate rectangular room. Every dungeon room
+	# below is larger and uses the cave/tunnel footprint built in _make_cave().
+	"hub": [[512.0, 448.0]],
+	"start": [[448.0, 352.0]],
+	"combat": [[576.0, 352.0], [640.0, 352.0], [512.0, 416.0], [576.0, 416.0], [704.0, 352.0], [512.0, 480.0]],
+	"relic": [[448.0, 352.0]],
+	"chapel": [[448.0, 352.0]],
+	"warden": [[640.0, 416.0], [576.0, 480.0]],
+	"boss": [[640.0, 480.0]],
+	"basement": [[576.0, 416.0], [640.0, 416.0]],
 }
 
 const POOLS_LIST := [
@@ -62,6 +66,12 @@ var waves: Array = []
 var altar: Dictionary = {}
 var exit: Dictionary = {}
 var hub: Dictionary = {}
+## A cave room is the union of overlapping rectangular tunnels and chambers.
+## Keeping the footprint as data lets collision and rendering agree on the same
+## irregular, non-square walkable area.
+var is_cave := false
+var cave_sections: Array = []
+var cave_rocks: Array = []
 var _lanes: Array = []
 var _rng: Iso.Rng = null
 
@@ -83,16 +93,19 @@ static func build(node: Dictionary, p_hour: int, p_loop: int, rng: Iso.Rng) -> R
 	r.h = r.lv * Iso.AX
 	var cx := r.w * 0.5
 	var cy := r.h * 0.5
-	r.wall = 160.0 if r.kind == "boss" else 128.0
+	r.wall = 160.0 if r.kind == "boss" else (112.0 if r.kind != "hub" else 128.0)
+	r.is_cave = r.kind != "hub"
 	var spots := {"n": [cx, 0.0], "s": [cx, r.h], "w": [0.0, cy], "e": [r.w, cy]}
 	for d in r.links:
 		var to := int(r.links[d])
 		var sp: Array = spots[d]
-		r.doors.append({"dir": d, "to": to, "x": float(sp[0]), "y": float(sp[1]), "open": true})
+		r.doors.append({"dir": d, "to": to, "x": float(sp[0]), "y": float(sp[1]), "open": true, "hidden": false})
 	r._lanes = [
 		Rect2(cx - 48.0, -10.0, 96.0, 96.0), Rect2(cx - 48.0, r.h - 86.0, 96.0, 96.0),
 		Rect2(-10.0, cy - 48.0, 96.0, 96.0), Rect2(r.w - 86.0, cy - 48.0, 96.0, 96.0),
 	]
+	if r.is_cave:
+		r._make_cave(rng)
 	r._layout(node, rng)
 	r._place_candles(node, rng)
 	r._build_wall_panes()
@@ -111,12 +124,53 @@ static func build(node: Dictionary, p_hour: int, p_loop: int, rng: Iso.Rng) -> R
 	return r
 
 
+## Builds a cross-like cave: a broad chamber with narrower tunnels leading to
+## the doors, plus offset alcoves so no dungeon room is a plain rectangle.
+func _make_cave(rng: Iso.Rng) -> void:
+	var cx := w * 0.5
+	var cy := h * 0.5
+	var arm_w := clampf(w * 0.20, 92.0, 150.0)
+	var arm_h := clampf(h * 0.20, 92.0, 150.0)
+	cave_sections = [
+		Rect2(w * 0.14, h * 0.14, w * 0.72, h * 0.72),
+		Rect2(0.0, cy - arm_h * 0.5, w, arm_h),
+		Rect2(cx - arm_w * 0.5, 0.0, arm_w, h),
+	]
+	# The alcoves overlap the main tunnels; they widen the silhouette without
+	# creating isolated pockets that the player could not reach.
+	if rng.chance(0.5):
+		cave_sections.append(Rect2(w * 0.055, h * 0.22, w * 0.25, h * 0.25))
+		cave_sections.append(Rect2(w * 0.70, h * 0.53, w * 0.25, h * 0.25))
+	else:
+		cave_sections.append(Rect2(w * 0.70, h * 0.20, w * 0.25, h * 0.25))
+		cave_sections.append(Rect2(w * 0.055, h * 0.53, w * 0.25, h * 0.25))
+	# Small non-colliding rock accents are rendered along the cave rim. They
+	# make the outline read as stone rather than as a tiled rectangular slab.
+	for i in 18:
+		var sr: Rect2 = cave_sections[i % cave_sections.size()]
+		var side := rng.int_range(0, 3)
+		var x := rng.range_f(sr.position.x + 8.0, sr.end.x - 8.0)
+		var y := rng.range_f(sr.position.y + 8.0, sr.end.y - 8.0)
+		if side == 0:
+			y = sr.position.y + 5.0
+		elif side == 1:
+			y = sr.end.y - 5.0
+		elif side == 2:
+			x = sr.position.x + 5.0
+		else:
+			x = sr.end.x - 5.0
+		cave_rocks.append({"x": x, "y": y, "r": rng.range_f(5.0, 13.0), "seed": rng.range_f(0.0, 99.0)})
+
+
 ## Wall decoration and the shafts that fall from every stained-glass lancet.
 ## Mirrors paint.ts: bays sit between pilasters, avoid doors and follow the
 ## hour's theme (cells at Compline, banners at Matins, glass otherwise).
 func _build_wall_panes() -> void:
 	panes.clear()
 	shafts.clear()
+	# Cave walls are rough stone, not rectangular stained-glass halls.
+	if is_cave:
+		return
 	if kind == "boss":
 		# One great rose window above the bishop's throne.
 		var cs := w * 0.5 * Iso.C
@@ -196,6 +250,8 @@ func _put(k: String, x: float, y: float, gap: float = 40.0, force: bool = false,
 	var fw := float(f.w) if along else float(f.h)
 	var fh := float(f.h) if along else float(f.w)
 	var s := Rect2(x - fw * 0.5, y - fh * 0.5, fw, fh)
+	if is_cave and not cave_rect_free(s, 3.0):
+		return false
 	if not force:
 		if s.position.x < 14.0 or s.position.x + s.size.x > w - 5.0 or s.position.y < 14.0 or s.position.y + s.size.y > h - 5.0:
 			return false
@@ -218,26 +274,26 @@ func _layout(node: Dictionary, rng: Iso.Rng) -> void:
 	var cx := w * 0.5
 	var cy := h * 0.5
 	if kind == "hub":
-		# The armoury: a raised dais with three altars (melee, ranged, vow) and a gate to the north.
-		_raise(cx, cy - 34.0, 156.0, 66.0, 2)
-		var ax := [w * 0.25, w * 0.5, w * 0.75]
-		var ay := h * 0.335
-		for x in ax:
-			_put("altar", x, ay, 0.0, true)
-		for ab in [[0.09, 0.16], [0.91, 0.16], [0.09, 0.66], [0.91, 0.66]]:
+		# One armoury hall, with a physical pedestal for every weapon. The vow
+		# remains in the loadout bar, rather than taking a third altar's place.
+		var ids: Array = []
+		for weapon_id in Content.MELEE:
+			ids.append(str(weapon_id))
+		for weapon_id in Content.RANGED:
+			ids.append(str(weapon_id))
+		var spots: Array = []
+		for i in ids.size():
+			var col := i % 4
+			var row := i / 4
+			var x := w * (0.16 + float(col) * 0.226)
+			var y := h * (0.30 + float(row) * 0.34)
+			_put("pedestal", x, y, 0.0, true)
+			spots.append({"k": "melee" if i < 4 else "ranged", "id": str(ids[i]), "x": x, "y": y, "z": 0.0})
+		for ab in [[0.07, 0.12], [0.93, 0.12], [0.07, 0.82], [0.93, 0.82]]:
 			_put("pillar", w * ab[0], h * ab[1])
-		_put("statue", w * 0.3, h * 0.585)
-		_put("statue", w * 0.7, h * 0.585)
-		for ab in [[0.16, 0.88], [0.5, 0.9], [0.84, 0.88]]:
+		for ab in [[0.12, 0.90], [0.88, 0.90]]:
 			_put("urn", w * ab[0], h * ab[1], 12.0)
-		hub = {
-			"spots": [
-				{"k": "melee", "x": ax[0], "y": ay, "z": 0.0},
-				{"k": "ranged", "x": ax[1], "y": ay, "z": 0.0},
-				{"k": "vow", "x": ax[2], "y": ay, "z": 0.0},
-			],
-			"exit": {"x": cx, "y": 0.0},
-		}
+		hub = {"spots": spots, "exit": {"x": cx, "y": 0.0}}
 	elif kind == "start":
 		_raise(cx, cy, 62.0, 46.0, 2)
 		_put("sarcophagus", cx, cy, 0.0, true)
@@ -253,16 +309,29 @@ func _layout(node: Dictionary, rng: Iso.Rng) -> void:
 		for ab in [[0.18, 0.2], [0.82, 0.2], [0.18, 0.82]]:
 			_put("pillar", w * ab[0], h * ab[1])
 		_put("heap", w * 0.86, h * 0.86, 10.0)
-		altar = {"x": cx, "y": cy, "z": 0.0, "kind": "relic", "used": false}
+		altar = {"x": cx, "y": cy, "z": 0.0, "kind": "relic", "used": bool(node.get("relic_used", false)), "touched": false}
 	elif kind == "chapel":
-		_raise(cx, cy, 40.0, 40.0, 2)
-		_put("statue", cx, cy, 0.0, true)
+		_raise(cx, cy, 48.0, 44.0, 2)
+		# The central table is the interaction point for the chapel blessings.
+		_put("altar", cx, cy, 0.0, true)
 		for ab in [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]:
 			_put("pillar", w * ab[0], h * ab[1])
-		altar = {"x": cx, "y": cy, "z": 0.0, "kind": "chapel", "used": false}
+		altar = {"x": cx, "y": cy, "z": 0.0, "kind": "chapel", "used": bool(node.get("chapel_used", false)), "armed": true, "touched": false}
+	elif kind == "basement":
+		_raise(cx, cy, 68.0, 48.0, 1)
+		_put("sarcophagus", cx, cy, 0.0, true)
+		for ab in [[0.22, 0.30], [0.78, 0.30], [0.22, 0.76], [0.78, 0.76]]:
+			_put("pillar", w * ab[0], h * ab[1])
 	elif kind == "boss":
 		dais.append({"u0": lu * 0.5 - 56.0, "v0": -60.0, "u1": lu * 0.5 + 56.0, "v1": 66.0, "steps": 2})
-		_put("throne", cx, 30.0, 0.0, true)
+		# A north link is the descent to the basement. Keep its approach clear
+		# instead of leaving the decorative throne across the doorway.
+		var throne_x := cx
+		var throne_y := 30.0
+		if node.links.has("n"):
+			throne_x = cx - 150.0
+			throne_y = 120.0
+		_put("throne", throne_x, throne_y, 0.0, true)
 		for ab in [[0.16, 0.36], [0.84, 0.36], [0.16, 0.84], [0.84, 0.84]]:
 			_put("pillar", w * ab[0], h * ab[1])
 	elif kind == "warden":
@@ -359,6 +428,8 @@ func _place_candles(node: Dictionary, rng: Iso.Rng) -> void:
 		var y := float(opt[1])
 		if x < 20.0 or x > w - 14.0 or y < 20.0 or y > h - 14.0:
 			continue
+		if is_cave and not cave_contains(x, y, 12.0):
+			continue
 		var me := Rect2(x - 7.0, y - 7.0, 14.0, 14.0)
 		var ok := true
 		for l in _lanes:
@@ -380,9 +451,29 @@ func _place_candles(node: Dictionary, rng: Iso.Rng) -> void:
 	if kind == "hub":
 		for c in candles:
 			c.lit = true
-	# Ensure the hub always has a candle even if the placement failed.
+	# If the regular stands did not fit, use a verified free position rather
+	# than dropping a candle into a wall or outside a cave tunnel.
 	if candles.is_empty():
-		candles.append({"x": cx * 0.5, "y": 40.0, "lit": true, "seed": 3.0, "flick": 1.0, "delay": 0.0})
+		var fallback := Vector2(-1.0, -1.0)
+		var candidates: Array = [
+			Vector2(cx, h * 0.25), Vector2(cx, h * 0.75), Vector2(cx, h * 0.5),
+			Vector2(cx * 0.5, 40.0), Vector2(w * 0.5, 40.0),
+		]
+		for candidate in candidates:
+			if point_free(float(candidate.x), float(candidate.y), 8.0):
+				fallback = candidate
+				break
+		if fallback.x < 0.0:
+			for iy in range(1, 8):
+				for ix in range(1, 8):
+					var candidate := Vector2(w * float(ix) / 8.0, h * float(iy) / 8.0)
+					if point_free(candidate.x, candidate.y, 8.0):
+						fallback = candidate
+						break
+				if fallback.x >= 0.0:
+					break
+		if fallback.x >= 0.0:
+			candles.append({"x": fallback.x, "y": fallback.y, "lit": true, "seed": 3.0, "flick": 1.0, "delay": 0.0})
 
 
 func _make_waves(node: Dictionary, p_hour: int, p_loop: int, rng: Iso.Rng) -> Array:
@@ -442,7 +533,87 @@ func _count_in(wave: Array, k: String) -> int:
 
 # ------------------------------------------------------------------ geometry
 
+## True when a point belongs to the union of cave tunnels. The margin is used
+## by bodies and props to keep their complete footprint inside the stone.
+func cave_contains(x: float, y: float, margin: float = 0.0) -> bool:
+	if not is_cave:
+		return true
+	for section in cave_sections:
+		var sr: Rect2 = section
+		if x >= sr.position.x + margin and x <= sr.end.x - margin \
+			and y >= sr.position.y + margin and y <= sr.end.y - margin:
+			return true
+	return false
+
+
+func cave_rect_free(rc: Rect2, margin: float = 0.0) -> bool:
+	if not is_cave:
+		return true
+	# Sampling the centre, edges and corners is enough for the rectangular
+	# props used here and also handles overlapping tunnel sections.
+	for ix in 3:
+		for iy in 3:
+			var x := lerpf(rc.position.x, rc.end.x, float(ix) * 0.5)
+			var y := lerpf(rc.position.y, rc.end.y, float(iy) * 0.5)
+			if not cave_contains(x, y, margin):
+				return false
+	return true
+
+
+func cave_circle_free(x: float, y: float, r: float) -> bool:
+	if not is_cave:
+		return true
+	if not cave_contains(x, y, r):
+		return false
+	for i in 8:
+		var a := float(i) * TAU / 8.0
+		if not cave_contains(x + cos(a) * r, y + sin(a) * r, 0.0):
+			return false
+	return true
+
+
+func _nearest_free_point(p: Vector2, r: float) -> Vector2:
+	if point_free(p.x, p.y, r):
+		return p
+	var best := Vector2(-1.0, -1.0)
+	var best_d := 1.0e20
+	if is_cave:
+		# Project onto each tunnel section first; this preserves the nearest
+		# natural doorway/corridor position instead of jumping to a grid cell.
+		for section in cave_sections:
+			var sr: Rect2 = section
+			var pad := minf(r + 5.0, minf(sr.size.x, sr.size.y) * 0.45)
+			var q := Vector2(
+				clampf(p.x, sr.position.x + pad, sr.end.x - pad),
+				clampf(p.y, sr.position.y + pad, sr.end.y - pad)
+			)
+			if not point_free(q.x, q.y, r):
+				continue
+			var d := q.distance_squared_to(p)
+			if d < best_d:
+				best_d = d
+				best = q
+	# Overlapping solids can defeat a single projection. A geometry-aware grid
+	# fallback handles those cases for both rectangular and cave rooms.
+	for iy in range(1, 9):
+		for ix in range(1, 9):
+			var q := Vector2(w * float(ix) / 9.0, h * float(iy) / 9.0)
+			if not point_free(q.x, q.y, r):
+				continue
+			var d := q.distance_squared_to(p)
+			if d < best_d:
+				best_d = d
+				best = q
+	return best if best.x >= 0.0 else p
+
+
+func _nearest_cave_point(p: Vector2, r: float) -> Vector2:
+	return _nearest_free_point(p, r)
+
+
 func rect_blocked(rc: Rect2) -> bool:
+	if is_cave and not cave_rect_free(rc, 0.0):
+		return true
 	if rc.position.x < 0.0 or rc.position.y < 0.0 or rc.position.x + rc.size.x > w or rc.position.y + rc.size.y > h:
 		return true
 	for s in _all_solids():
@@ -462,7 +633,10 @@ func _all_solids() -> Array:
 
 
 func point_free(x: float, y: float, r: float) -> bool:
-	if x < r + 4.0 or y < r + 4.0 or x > w - r - 4.0 or y > h - r - 4.0:
+	if is_cave:
+		if not cave_circle_free(x, y, r):
+			return false
+	elif x < r + 4.0 or y < r + 4.0 or x > w - r - 4.0 or y > h - r - 4.0:
 		return false
 	for s in _all_solids():
 		var sr: Rect2 = s
@@ -476,11 +650,14 @@ func point_free(x: float, y: float, r: float) -> bool:
 ## Pushes a circle out of walls and stone, keeping it inside the room.
 func resolve(pos: Vector2, r: float) -> Vector2:
 	var p := pos
-	var mx := 26.0
-	var my_top := 34.0
-	var my_bot := 18.0
-	p.x = clampf(p.x, mx + r, w - mx - r)
-	p.y = clampf(p.y, my_top + r, h - my_bot - r)
+	if is_cave:
+		p = _nearest_cave_point(p, r)
+	else:
+		var mx := 26.0
+		var my_top := 34.0
+		var my_bot := 18.0
+		p.x = clampf(p.x, mx + r, w - mx - r)
+		p.y = clampf(p.y, my_top + r, h - my_bot - r)
 	for pass_i in 2:
 		for s in _all_solids():
 			var sr: Rect2 = s
@@ -510,6 +687,8 @@ func resolve(pos: Vector2, r: float) -> Vector2:
 					p.y = sr.position.y - r
 				else:
 					p.y = sr.position.y + sr.size.y + r
+	if not point_free(p.x, p.y, r):
+		p = _nearest_free_point(p, r)
 	return p
 
 
@@ -527,7 +706,14 @@ func move_circle(pos: Vector2, dx: float, dy: float, r: float) -> Vector2:
 
 ## True when the segment (x0,y0)-(x1,y1) crosses standing stone or leaves the room.
 func segment_blocked(x0: float, y0: float, x1: float, y1: float) -> bool:
-	if x1 < 10.0 or y1 < 10.0 or x1 > w - 6.0 or y1 > h - 6.0:
+	if is_cave:
+		for i in 9:
+			var t := float(i) / 8.0
+			var px := lerpf(x0, x1, t)
+			var py := lerpf(y0, y1, t)
+			if not cave_contains(px, py, 2.0):
+				return true
+	elif x1 < 10.0 or y1 < 10.0 or x1 > w - 6.0 or y1 > h - 6.0:
 		return true
 	for s in _all_solids():
 		var sr: Rect2 = s
@@ -549,6 +735,8 @@ func door_in(dir: String) -> Dictionary:
 
 func nearest_door(pos: Vector2, radius: float) -> Dictionary:
 	for d in doors:
+		if bool(d.get("hidden", false)):
+			continue
 		var dp: Vector2 = _door_point(d)
 		# Doors sit on the room edge; allow a band just inside the wall.
 		if Vector2(pos.x, pos.y).distance_to(dp) < radius:
@@ -563,6 +751,8 @@ func _door_point(d: Dictionary) -> Vector2:
 ## Door trigger check: near the door AND moving/pressing outward (or simply very close).
 func touched_door(pos: Vector2, radius: float = 34.0) -> Dictionary:
 	for d in doors:
+		if bool(d.get("hidden", false)) or bool(d.get("stairs_only", false)):
+			continue
 		var dp := _door_point(d)
 		var dist := Vector2(pos.x, pos.y).distance_to(dp)
 		if dist < radius:
@@ -595,4 +785,16 @@ func free_spot(rng: Iso.Rng, px: float, py: float, r: float, min_dist: float = 1
 			continue
 		if point_free(x, y, r + 6.0):
 			return Vector2(x, y)
+	# Random attempts can be exhausted in a cluttered room. Search the actual
+	# collision geometry before falling back to the centre, which may be an
+	# altar, sarcophagus, or a point outside a cave tunnel.
+	for pass_i in 2:
+		for iy in range(1, 8):
+			for ix in range(1, 8):
+				var x := w * float(ix) / 8.0
+				var y := h * float(iy) / 8.0
+				if pass_i == 0 and Vector2(x, y).distance_to(Vector2(px, py)) < min_dist:
+					continue
+				if point_free(x, y, r + 6.0):
+					return Vector2(x, y)
 	return Vector2(w * 0.5, h * 0.5)
