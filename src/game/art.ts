@@ -15,6 +15,7 @@ const PAL: Record<string, string> = {
   r: '#3f0d15', s: '#73171f', t: '#b32a2b', u: '#e5573a',
   g: '#5a3b17', h: '#a26c25', i: '#dca645', j: '#fff2b8',
   o: '#ff9f3d', p: '#d84a1b', q: '#7b2010',
+  w: '#f4f8ff', y: '#c8d8ea', z: '#8a9cb8', v: '#44506a',
 };
 
 export const mk = (w: number, h: number): Cv => {
@@ -120,34 +121,48 @@ const RULE_END = ['.dd....', 'deed...', 'eeeedd.', 'deeeeee', 'cdddddd', 'dedccc
 
 /* Weapons added for the hub: one melee and one ranged for every choice. */
 const HATCHET = [
-  '....dd....', '...deed...', '..deeedd..', '..deeeedd.', '..deeeeed.', '..deeeec..', '...cccc...',
-  '....dc....', '....dc....', '....dc....', '....dc....', '....dc....', '....dc....', '....dc....',
-  '....dc....', '....dc....', '....dc....', '....bc....', '....bb....',
+  '.....vzyyyyzv..', '...vzyyyyyyyzv.', '..vzyyyyyyyyyvv', 'wyzyyyyyyyyyyvv', 'wyyyyyyyyyyyyvv',
+  'wyyyyyygjgyvzv.', 'wyzzzzzgigzvv..', '...vzzzgggzv...', '......vzzzv....',
+  '...........dc..', '...........dc..', '..........bbbb.', '...........bd..', '...........dc..',
+  '...........dc..', '...........dc..', '..........bbbb.', '...........bd..', '...........dc..',
+  '...........dc..', '...........dc..', '..........bbbb.', '...........bd..', '...........bb..',
+  '...........bb..',
 ];
 const MAUL = [
-  '...ddeeeed...', '..deeeeeeed..', '..dejjjjjed..', '..deeeeeeec..', '...cccdeccc..', '......cd.....',
-  '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......cd.....',
-  '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......cd.....', '......bc.....',
-  '......bb.....',
+  'vvvvvvvvvvvvvv', 'vyywwwwwwwwyyv', 'vyzzzzzzzzzzyv', 'zyzjzzzzzzjzyz', 'zyzgzzzzzzgzyz',
+  'vyvvvvvvvvvvyv', 'vvvvgiiiigvvvv', '....gdcggg....', '.....dc.......', '.....dc.......',
+  '....bbbb......', '.....bd.......', '.....dc.......', '.....dc.......', '.....dc.......',
+  '....bbbb......', '.....bd.......', '.....dc.......', '.....dc.......', '.....dc.......',
+  '....bbbb......', '.....bd.......', '.....dc.......', '.....dc.......', '.....dc.......',
+  '....bbbb......', '.....bd.......', '.....bb.......', '.....bb.......',
 ];
 const XBOW = [
-  '...dd.....dd....', '..deed...deed...', '..deddddddded...', '..dedc...cded...', '..de.bbbb..ed...',
-  '..de.cdcb..ed...', '..de.cd.b..ed...', '...ddcddbbdd....', '.....cd.b.......', '.....cd.........',
-  '.....cb.........', '.....cd.........', '.....cb.........', '......b.........',
+  '...............eb.....', '...............bweb...', '...............wbbeb..', '..............w...eb..',
+  '.............w.....d..', '............w..ccccd..', 'bdddyyyyyyyyyyyyyyyyyw', 'bbcczzzzzzzzzzzzzzzzzw',
+  'bbbbbbbbbbbwbbbcdddd..', '..bdd.c...c.w..ccccd..', '..bdd..i.c...w.....d..', '..bdd..c.c...w.....d..',
+  '..bdd...c.....w...d...', '..bdd..........w..eb..', '..bdd...........webb..', '..bbb..........bbbb...',
+  '..bbb..........bb.....',
 ];
 const PISTOL = [
-  '..ddd.....', '.deeed....', '.deeddd...', '.deedc....', '..ddcdd...', '....cdbb..', '....cd..b.',
-  '....cb....', '....cd....', '....cd....', '....cb....', '.....b....',
+  '.cdc..........vyy', 'bccc...vyyyyyyvyy', 'bbb....vvwwwwwvvw', 'bbbjjjjvzzzzzzvvv',
+  '.gijwjjvvvvvvvvzz', '.giiijiig.....vzz', '.ghhhhhhg........', '.ghhhhhhgi.......',
+  '.gggbdggg.ii.....', '....bd....j.i....', '....bbd..i..i....', '.....bd...ii.....',
+  '.....bbd...i.....', '.....bbd.........', '....bbcb.........', '....bbbb.........',
 ];
 const GONNE = [
-  '............dddd....', '...........deeeed...', '..........deeeeedd..', '.........deeeeed...d',
-  '....ddddddeeeed.....', '...deeeeeeeed.......', '..deeedcddd.........', '..dd..cd............',
-  '......cd............', '......cb............', '......cd............', '.......b............',
+  '..................vyyyy.', '..................vywww.', '........gig.......vvwwvv',
+  '....vzyygigyyyyyyzvvvvvw', '....vzzzgjgzzzzzzzvvvvvv', '..gijjiggigvvvvvvvvvvvvv',
+  'bccbjjiggigzzzzzzzvvvvvz', 'bccbiiiggjgzzzzzzzvvvvvv', 'bbbbhhhggigvvvvvvvvzzzz.',
+  'bbbbhhhggggi......vzzzz.', '..gggbdg....ii....vvvvv.', '.....bd.....j.i.........',
+  '.....bbd...i..i.........', '......bd....ii..........', '......bbd....i..........',
+  '......bbd...............', '.....bbcb...............', '.....bbbb...............',
 ];
 const CASTER = [
-  '....ddd.....', '...deeed....', '...deedc....', '....ddc.....', '.....dc.....', '.....dc.....',
-  '...ddeedd...', '..deeeeed...', '..dejjjed...', '..dejojod...', '..dejjjed...', '..deooood...',
-  '..ddeeedd...', '...ddddd....', '....dc......', '....dc......', '.....c......', '.....b......',
+  '.........o.......o', '.........i.......i', '..........i......i', '...........iiiiii.',
+  '...........hiiiih.', '...........hojjoh.', '...........hojwoh.', 'giig.......hpjjoh.',
+  'gjigdddddddhoooph.', 'giigdddddddhiiiih.', 'giigccccccciiiiii.', 'ggggbddbibibb....i',
+  'ggggbdd..ii......i', '....bdd..j.i......', '....bdd.i..i......', '....bdd..ii.......',
+  '....bdd...i.......', '....bdd...........', '....bbcb..........', '....bbbb..........',
 ];
 
 /** Where each drawing stands: pivot from its left edge (null for the middle) and up from its bottom edge. */
@@ -157,6 +172,7 @@ const FOOT: Record<string, [number | null, number]> = {
   ossicle: [null, 9], ossicle_b: [null, 8], penitent: [26, 3], penitent_b: [14, 3], chandler: [null, 4], chandler_b: [null, 4],
   snuffer: [23, 0], snuffer_b: [23, 0], chorister: [null, 0], chorister_b: [null, 0], sexton: [36, 5], sexton_b: [29, 4],
   bishop1: [null, 5], bishop2: [null, 13], hammer: [15, 11], censer_s: [9, 22], hand: [null, 6], staff: [10, 66],
+  hatchet: [12.5, 4], maul: [6.5, 5], xbow: [4, 6], pistol: [6.5, 6], gonne: [7.5, 6], caster: [6, 6],
 };
 
 type Hot = [number, number, number, number, (r: number, g: number, b: number) => boolean];

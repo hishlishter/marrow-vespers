@@ -7,10 +7,11 @@ extends Node2D
 const VIEW := Vector2(640.0, 360.0)
 const RISE := 6.0
 const TREAD := 10.0
-const DOOR_HINTS := {"relic": "rosary_s", "chapel": "marrow_s", "warden": "clapper_s", "boss": "mitre"}
+const DOOR_HINTS := {"relic": "rosary_s", "chapel": "marrow_s", "warden": "clapper_s", "boss": "mitre", "basement": "rosary_s"}
 const BEYOND_COL := {
 	"relic": Color(1.0, 0.74, 0.30), "chapel": Color(0.8, 0.88, 1.0),
 	"warden": Color(1.0, 0.20, 0.14), "boss": Color(1.0, 0.20, 0.14),
+	"basement": Color(0.82, 0.72, 0.52),
 }
 
 var main = null
@@ -20,6 +21,7 @@ var _canvas: Node2D
 var _lights: Node2D
 var _floor_room: RoomData = null
 var _tiles: Array = []
+var _tile_map: Dictionary = {}
 var _motes: Array = []
 
 
@@ -113,6 +115,7 @@ func _state() -> Dictionary:
 
 func _build_tiles(room: RoomData, amb: Color) -> void:
 	_tiles.clear()
+	_tile_map.clear()
 	var step := 36.0
 	var nx := int(ceil(room.w / step))
 	var ny := int(ceil(room.h / step))
@@ -122,13 +125,25 @@ func _build_tiles(room: RoomData, amb: Color) -> void:
 			var y0 := j * step
 			var x1 := minf(room.w, x0 + step)
 			var y1 := minf(room.h, y0 + step)
+			if room.is_cave:
+				var inside := room.cave_contains((x0 + x1) * 0.5, (y0 + y1) * 0.5, 0.0)
+				if not inside:
+					for corner in [Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1), Vector2(x0, y1)]:
+						if room.cave_contains(corner.x, corner.y, 0.0):
+							inside = true
+							break
+				if not inside:
+					continue
 			var h := _hash01(i, j, 3)
 			var shade := (h - 0.5) * 0.035
 			if (i + j) % 2 == 0:
 				shade += 0.012
 			var c := Color(0.185 + shade, 0.155 + shade, 0.175 + shade * 0.9).lerp(amb, 0.26)
+			if room.is_cave:
+				c = c.lerp(Color(0.12, 0.105, 0.14), 0.22)
 			var poly := PackedVector2Array([_p(x0, y0), _p(x1, y0), _p(x1, y1), _p(x0, y1)])
-			_tiles.append([poly, c])
+			_tiles.append([poly, c, i, j])
+			_tile_map["%d,%d" % [i, j]] = true
 
 
 func _draw_floor(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
@@ -139,29 +154,64 @@ func _draw_floor(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: 
 	var h := room.h
 	# The void under the slab: a soft dark pool and the slab's thickness.
 	_soft(ci, _p(w * 0.5, h * 0.5, -30.0), w * 0.95, h * 0.62, Color(0, 0, 0, 0.5))
-	# Tiles.
+	# Tiles. Cave tiles are omitted outside the tunnel/chamber union.
 	for tile in _tiles:
 		ci.draw_colored_polygon(tile[0], tile[1])
-	# Slab edges (south-east faces): give the floor weight.
 	var deep := 30.0
 	var dark := Color(0.075, 0.06, 0.07, 0.98)
-	ci.draw_colored_polygon(PackedVector2Array([_p(w, 0.0), _p(w, h), _p(w, h, -deep), _p(w, 0.0, -deep)]), dark)
-	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, h), _p(w, h), _p(w, h, -deep), _p(0.0, h, -deep)]), dark.darkened(0.12))
 	var edge_col := Color(0.42, 0.36, 0.36, 0.5).lerp(amb, 0.3)
-	ci.draw_line(_p(w, 0.0), _p(w, h), edge_col, 1.5)
-	ci.draw_line(_p(0.0, h), _p(w, h), edge_col.lightened(0.15), 1.5)
+	if room.is_cave:
+		_draw_cave_floor_edges(ci, room, deep, dark, edge_col)
+	else:
+		# Slab edges (south-east faces): give the floor weight.
+		ci.draw_colored_polygon(PackedVector2Array([_p(w, 0.0), _p(w, h), _p(w, h, -deep), _p(w, 0.0, -deep)]), dark)
+		ci.draw_colored_polygon(PackedVector2Array([_p(0.0, h), _p(w, h), _p(w, h, -deep), _p(0.0, h, -deep)]), dark.darkened(0.12))
+		ci.draw_line(_p(w, 0.0), _p(w, h), edge_col, 1.5)
+		ci.draw_line(_p(0.0, h), _p(w, h), edge_col.lightened(0.15), 1.5)
 	# Tile seams (iso grid every 36 world units).
 	var seam := Color(0.05, 0.04, 0.05, 0.28)
+	if room.is_cave:
+		for tile in _tiles:
+			var poly: PackedVector2Array = tile[0]
+			var loop := poly.duplicate()
+			loop.append(poly[0])
+			ci.draw_polyline(loop, seam, 1.0)
+	else:
+		var step := 36.0
+		var nx := int(ceil(w / step))
+		var ny := int(ceil(h / step))
+		for i in range(1, nx):
+			ci.draw_line(_p(i * step, 0.0), _p(i * step, h), seam, 1.0)
+		for j in range(1, ny):
+			ci.draw_line(_p(0.0, j * step), _p(w, j * step), seam, 1.0)
+		# Vignette-ish inner shade along the far walls (keeps the middle readable).
+		ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(w, 0.0), _p(w, 14.0), _p(0.0, 14.0)]), Color(0, 0, 0, 0.22))
+		ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(14.0, 0.0), _p(14.0, h), _p(0.0, h)]), Color(0, 0, 0, 0.22))
+
+
+func _has_tile(i: int, j: int) -> bool:
+	return _tile_map.has("%d,%d" % [i, j])
+
+
+func _draw_cave_floor_edges(ci: CanvasItem, room: RoomData, deep: float, dark: Color, edge_col: Color) -> void:
 	var step := 36.0
-	var nx := int(ceil(w / step))
-	var ny := int(ceil(h / step))
-	for i in range(1, nx):
-		ci.draw_line(_p(i * step, 0.0), _p(i * step, h), seam, 1.0)
-	for j in range(1, ny):
-		ci.draw_line(_p(0.0, j * step), _p(w, j * step), seam, 1.0)
-	# Vignette-ish inner shade along the far walls (keeps the middle readable).
-	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(w, 0.0), _p(w, 14.0), _p(0.0, 14.0)]), Color(0, 0, 0, 0.22))
-	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(14.0, 0.0), _p(14.0, h), _p(0.0, h)]), Color(0, 0, 0, 0.22))
+	for tile in _tiles:
+		var i := int(tile[2])
+		var j := int(tile[3])
+		var x0 := i * step
+		var y0 := j * step
+		var x1 := minf(room.w, x0 + step)
+		var y1 := minf(room.h, y0 + step)
+		if not _has_tile(i + 1, j):
+			ci.draw_colored_polygon(PackedVector2Array([_p(x1, y0), _p(x1, y1), _p(x1, y1, -deep), _p(x1, y0, -deep)]), dark)
+			ci.draw_line(_p(x1, y0), _p(x1, y1), edge_col, 1.3)
+		if not _has_tile(i, j + 1):
+			ci.draw_colored_polygon(PackedVector2Array([_p(x0, y1), _p(x1, y1), _p(x1, y1, -deep), _p(x0, y1, -deep)]), dark.darkened(0.12))
+			ci.draw_line(_p(x0, y1), _p(x1, y1), edge_col.lightened(0.12), 1.3)
+		if not _has_tile(i - 1, j):
+			ci.draw_line(_p(x0, y0), _p(x0, y1), edge_col.darkened(0.15), 1.2)
+		if not _has_tile(i, j - 1):
+			ci.draw_line(_p(x0, y0), _p(x1, y0), edge_col.darkened(0.15), 1.2)
 
 
 func _draw_dais(ci: CanvasItem, room: RoomData, amb: Color) -> void:
@@ -209,7 +259,62 @@ func _wall_poly(along_north: bool, a0: float, a1: float, z0: float, z1: float) -
 	return PackedVector2Array([_p(0.0, a0, z0), _p(0.0, a1, z0), _p(0.0, a1, z1), _p(0.0, a0, z1)])
 
 
+func _draw_cave_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
+	var step := 36.0
+	var rock := Color(0.16, 0.125, 0.15).lerp(amb, 0.24)
+	var rock_dark := Color(0.065, 0.05, 0.065, 0.98)
+	var rim := Color(0.38, 0.30, 0.31, 0.65).lerp(amb, 0.25)
+	# Each missing neighbour is a cave wall. North/west faces are tall enough
+	# to read as a cavern; south/east faces stay low so the room remains legible.
+	for tile in _tiles:
+		var i := int(tile[2])
+		var j := int(tile[3])
+		var x0 := i * step
+		var y0 := j * step
+		var x1 := minf(room.w, x0 + step)
+		var y1 := minf(room.h, y0 + step)
+		var edges: Array = [
+			{"a": _p(x0, y0), "b": _p(x1, y0), "missing": not _has_tile(i, j - 1), "tall": true},
+			{"a": _p(x0, y0), "b": _p(x0, y1), "missing": not _has_tile(i - 1, j), "tall": true},
+			{"a": _p(x0, y1), "b": _p(x1, y1), "missing": not _has_tile(i, j + 1), "tall": false},
+			{"a": _p(x1, y0), "b": _p(x1, y1), "missing": not _has_tile(i + 1, j), "tall": false},
+		]
+		for edge in edges:
+			if not bool(edge.missing):
+				continue
+			var a: Vector2 = edge.a
+			var b: Vector2 = edge.b
+			var tall := bool(edge.tall)
+			for k in 2:
+				var p0 := a.lerp(b, float(k) * 0.5)
+				var p1 := a.lerp(b, float(k + 1) * 0.5)
+				var variation := _hash01(i * 7 + k, j * 11 + k, 17)
+				var wall_h := (room.wall * (0.82 + variation * 0.25)) if tall else (24.0 + variation * 15.0)
+				var face := rock if tall else rock_dark
+				ci.draw_colored_polygon(PackedVector2Array([
+					p0, p1, p1 - Vector2(0.0, wall_h), p0 - Vector2(0.0, wall_h),
+				]), face)
+				ci.draw_line(p0 - Vector2(0.0, wall_h), p1 - Vector2(0.0, wall_h), rim, 1.2)
+			ci.draw_line(a, b, rock_dark, 2.0)
+	# Loose stone along the rim, kept decorative and non-blocking.
+	for r in room.cave_rocks:
+		var p := _p(float(r.x), float(r.y))
+		var rr := float(r.r)
+		ci.draw_colored_polygon(PackedVector2Array([
+			p + Vector2(-rr, 2), p + Vector2(-rr * 0.5, -rr * 0.8),
+			p + Vector2(rr * 0.4, -rr), p + Vector2(rr, 2),
+		]), rock_dark)
+		ci.draw_line(p + Vector2(-rr * 0.5, -rr * 0.8), p + Vector2(rr * 0.4, -rr), rim, 1.0)
+	for d in room.doors:
+		if bool(d.get("hidden", false)):
+			continue
+		_draw_door(ci, room, d, room.wall, th, t, false)
+
+
 func _draw_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
+	if room.is_cave:
+		_draw_cave_walls(ci, room, amb, th, t)
+		return
 	var w := room.w
 	var h := room.h
 	var wall := room.wall
@@ -287,8 +392,10 @@ func _draw_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: 
 		var hx := _hash01(i, 4, 11) * w
 		var hgt := 30.0 + _hash01(i, 9, 5) * 70.0
 		ci.draw_colored_polygon(PackedVector2Array([_p(hx, 0.0, wall - 6.0), _p(hx + 8.0, 0.0, wall - 6.0), _p(hx + 5.0, 0.0, wall - 6.0 - hgt), _p(hx + 1.0, 0.0, wall - 6.0 - hgt)]), Color(0, 0, 0, 0.14))
-	# Doorways.
+	# Doorways. The boss-to-basement arch is hidden until the boss dies.
 	for d in room.doors:
+		if bool(d.get("hidden", false)):
+			continue
 		_draw_door(ci, room, d, wall, th, t, is_hub)
 
 
@@ -439,42 +546,50 @@ func _draw_door(ci: CanvasItem, room: RoomData, d: Dictionary, wall: float, th: 
 	var glow_col := Color(1.0, 0.72, 0.36) if open else Color(0.85, 0.18, 0.14)
 	if is_hub and open:
 		glow_col = Color(1.0, 0.8, 0.45)
-	if dir == "n" or dir == "w":
-		var along_n := dir == "n"
+	# Rectangular rooms only have visible north/west walls. Cave rooms have
+	# low south/east walls too, so those doorways need an opening as well.
+	var along_n := dir == "n" or dir == "s"
+	var wall_x := 0.0
+	var wall_y := 0.0
+	if dir == "s":
+		wall_y = room.h
+	elif dir == "e":
+		wall_x = room.w
+	if dir == "n" or dir == "w" or room.is_cave:
 		var mid := cx if along_n else cy
 		var base_z := 6.0
-		var arch_h := dh
+		var arch_h := dh if dir == "n" or dir == "w" else 28.0
 		# Dark arch inset on the wall face.
 		var pts: PackedVector2Array
 		if along_n:
 			pts = PackedVector2Array([
-				_p(mid - hw, 0.0, base_z), _p(mid + hw, 0.0, base_z), _p(mid + hw, 0.0, arch_h),
-				_p(mid + 16.0, 0.0, arch_h + 16.0), _p(mid, 0.0, arch_h + 30.0), _p(mid - 16.0, 0.0, arch_h + 16.0), _p(mid - hw, 0.0, arch_h),
+				_p(mid - hw, wall_y, base_z), _p(mid + hw, wall_y, base_z), _p(mid + hw, wall_y, arch_h),
+				_p(mid + 16.0, wall_y, arch_h + 16.0), _p(mid, wall_y, arch_h + 30.0), _p(mid - 16.0, wall_y, arch_h + 16.0), _p(mid - hw, wall_y, arch_h),
 			])
 		else:
 			pts = PackedVector2Array([
-				_p(0.0, mid - hw, base_z), _p(0.0, mid + hw, base_z), _p(0.0, mid + hw, arch_h),
-				_p(0.0, mid + 16.0, arch_h + 16.0), _p(0.0, mid, arch_h + 30.0), _p(0.0, mid - 16.0, arch_h + 16.0), _p(0.0, mid - hw, arch_h),
+				_p(wall_x, mid - hw, base_z), _p(wall_x, mid + hw, base_z), _p(wall_x, mid + hw, arch_h),
+				_p(wall_x, mid + 16.0, arch_h + 16.0), _p(wall_x, mid, arch_h + 30.0), _p(wall_x, mid - 16.0, arch_h + 16.0), _p(wall_x, mid - hw, arch_h),
 			])
 		ci.draw_colored_polygon(pts, Color(0.035, 0.028, 0.032, 1.0))
 		var loop := pts.duplicate()
 		loop.append(pts[0])
 		ci.draw_polyline(loop, Color(0.42, 0.35, 0.34, 0.9), 3.0)
 		# Light spilling from the arch when open; portcullis when shut.
-		var c := _p(mid, 0.0, arch_h * 0.5) if along_n else _p(0.0, mid, arch_h * 0.5)
+		var c := _p(mid, wall_y, arch_h * 0.5) if along_n else _p(wall_x, mid, arch_h * 0.5)
 		if open:
 			ci.draw_colored_polygon(_ellipse_pts(c, 22.0, 34.0, 16), Color(glow_col.r, glow_col.g, glow_col.b, 0.16 + 0.04 * sin(t * 4.0)))
 		else:
 			for i in 5:
 				var off := -hw + 8.0 + i * 11.0
 				if along_n:
-					ci.draw_line(_p(mid + off, 0.0, base_z), _p(mid + off, 0.0, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
+					ci.draw_line(_p(mid + off, wall_y, base_z), _p(mid + off, wall_y, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
 				else:
-					ci.draw_line(_p(0.0, mid + off, base_z), _p(0.0, mid + off, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
+					ci.draw_line(_p(wall_x, mid + off, base_z), _p(wall_x, mid + off, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
 			if along_n:
-				ci.draw_line(_p(mid - hw, 0.0, 40.0), _p(mid + hw, 0.0, 40.0), Color(0.3, 0.26, 0.28, 0.95), 4.0)
+				ci.draw_line(_p(mid - hw, wall_y, minf(40.0, arch_h)), _p(mid + hw, wall_y, minf(40.0, arch_h)), Color(0.3, 0.26, 0.28, 0.95), 4.0)
 			else:
-				ci.draw_line(_p(0.0, mid - hw, 40.0), _p(0.0, mid + hw, 40.0), Color(0.3, 0.26, 0.28, 0.95), 4.0)
+				ci.draw_line(_p(wall_x, mid - hw, minf(40.0, arch_h)), _p(wall_x, mid + hw, minf(40.0, arch_h)), Color(0.3, 0.26, 0.28, 0.95), 4.0)
 	# Threshold mat inside the room for every door.
 	var mat_col := Color(0.34, 0.27, 0.26, 0.55) if open else Color(0.2, 0.16, 0.17, 0.5)
 	match dir:
@@ -590,8 +705,36 @@ func _occluder_alpha(pl: Player, d: Dictionary, candle: bool) -> float:
 	return 0.46 if absf(dx) < 27.0 and dy > -h - 6.0 else 1.0
 
 
+func _draw_pedestal(ci: CanvasItem, p: Dictionary, alpha: float) -> void:
+	var base := _p(float(p.x), float(p.y))
+	var top := base + Vector2(0.0, -48.0)
+	var stone := Color(0.29, 0.24, 0.25, alpha)
+	var dark := Color(0.12, 0.095, 0.11, alpha)
+	var light := Color(0.46, 0.38, 0.35, alpha)
+	_soft(ci, base + Vector2(3.0, 2.0), 25.0, 10.0, Color(0, 0, 0, 0.48 * alpha))
+	# Broad foot, a carved shaft and a separate top slab make the weapon read
+	# as standing on a pedestal rather than floating over an altar.
+	ci.draw_colored_polygon(_ellipse_pts(base, 22.0, 9.0, 18), dark)
+	ci.draw_colored_polygon(PackedVector2Array([
+		base + Vector2(-17, -3), base + Vector2(17, -3),
+		top + Vector2(13, 5), top + Vector2(-13, 5),
+	]), stone)
+	ci.draw_colored_polygon(PackedVector2Array([
+		base + Vector2(17, -3), base + Vector2(22, 2),
+		top + Vector2(17, 9), top + Vector2(13, 5),
+	]), dark.lightened(0.08))
+	ci.draw_line(base + Vector2(-13, -5), top + Vector2(-10, 4), light, 2.0)
+	ci.draw_colored_polygon(_ellipse_pts(top + Vector2(0, 3), 18.0, 7.0, 18), light)
+	ci.draw_colored_polygon(_ellipse_pts(top + Vector2(0, 1), 14.0, 5.0, 18), stone.lightened(0.12))
+	# A tiny skull relief is consistent with the ossuary's pedestal language.
+	Style.sprite(ci, "skull", base + Vector2(0, -23), false, Color(0.72, 0.65, 0.55, alpha), 0.55)
+
+
 func _draw_prop(ci: CanvasItem, p: Dictionary, t: float, alpha: float = 1.0) -> void:
 	var spr := str(p.get("spr", "pillar"))
+	if spr == "pedestal":
+		_draw_pedestal(ci, p, alpha)
+		return
 	var x := float(p.x)
 	var y := float(p.y)
 	var base := _p(x, y)
@@ -631,6 +774,13 @@ func _draw_candle(ci: CanvasItem, c: Dictionary, t: float, alpha: float = 1.0) -
 
 
 func _spot_icon(hub, sp: Dictionary) -> String:
+	# Each pedestal displays its own weapon, not just the currently selected
+	# weapon for that slot.
+	if sp.has("id"):
+		var weapon_id := str(sp.id)
+		var wd: Dictionary = Content.WEAPONS.get(weapon_id, {})
+		if not wd.is_empty() and wd.has("icon"):
+			return str(wd.icon)
 	var kind := str(sp.k)
 	var id := ""
 	if kind == "melee":
@@ -651,17 +801,28 @@ func _draw_spot_icon(ci: CanvasItem, hub, sp: Dictionary, t: float) -> void:
 	var fx := float(sp.x)
 	var fy := float(sp.y)
 	var base := _p(fx, fy)
-	# A small halo rising from the altar cloth.
+	var pedestal := sp.has("id")
+	var selected := false
+	if pedestal:
+		var wid := str(sp.id)
+		selected = (str(sp.k) == "melee" and str(hub.sel_melee) == wid) or (str(sp.k) == "ranged" and str(hub.sel_ranged) == wid)
+	# A small halo rising from the altar cloth or the pedestal top.
 	_soft(ci, base + Vector2(0, -8.0), 46.0, 22.0, Color(1.0, 0.76, 0.42, 0.22))
-	var pos := base + Vector2(0.0, -74.0 + sin(t * 2.0 + fx * 0.05) * 3.0)
+	if selected:
+		_ring(ci, base + Vector2(0, -3.0), 25.0, 10.0, Color(1.0, 0.84, 0.42, 0.9), 2.0, 20)
+	var lift := -66.0 if pedestal else -74.0
+	var pos := base + Vector2(0.0, lift + sin(t * 2.0 + fx * 0.05) * 3.0)
 	var ico := _spot_icon(hub, sp)
 	var pulse := 0.5 + 0.5 * sin(t * 2.4 + fx * 0.03)
 	_soft(ci, pos, 30.0, 30.0, Color(1.0, 0.82, 0.5, 0.16 + 0.08 * pulse))
 	var sc := 1.25
 	var inf := Atlas.info(ico)
+	var icon_pos := pos
 	if not inf.is_empty():
-		sc = clampf(30.0 / maxf(8.0, float(inf.h)), 0.9, 1.7)
-	Style.sprite(ci, ico, pos, false, Color(1.0, 0.97, 0.9, 1.0), sc)
+		sc = clampf(30.0 / maxf(8.0, maxf(float(inf.w), float(inf.h))), 0.9, 1.7)
+		# FOOT is a hand pivot for held weapons; floating pedestal icons are centered.
+		icon_pos += Vector2((float(inf.ax) - float(inf.w) * 0.5) * sc, (float(inf.ay) - float(inf.h) * 0.5) * sc)
+	Style.sprite(ci, ico, icon_pos, false, Color(1.0, 0.97, 0.9, 1.0), sc)
 	# Little pointer bobbing under the icon.
 	var tip := pos + Vector2(0, 22.0 + sin(t * 3.0) * 1.5)
 	ci.draw_colored_polygon(PackedVector2Array([tip + Vector2(-4, 0), tip + Vector2(4, 0), tip + Vector2(0, 5)]), Style.GOLD)
@@ -689,12 +850,54 @@ func _draw_hub_exit(ci: CanvasItem, room: RoomData, hub, t: float) -> void:
 
 
 func _draw_gate_marker(ci: CanvasItem, g: Dictionary, t: float) -> void:
+	if str(g.get("kind", "")) == "stairs" or str(g.get("kind", "")) == "victory":
+		_draw_staircase(ci, g, t)
+		return
 	# The opening that appears in the north when a warden falls.
 	var c := _p(float(g.x), float(g.y) + 14.0)
 	var pulse := 0.5 + 0.5 * sin(t * 3.0)
 	ci.draw_colored_polygon(_ellipse_pts(c, 40.0, 18.0, 22), Color(1.0, 0.82, 0.45, 0.14 + 0.08 * pulse))
 	_ring(ci, c, 40.0, 18.0, Color(1.0, 0.85, 0.5, 0.55 + 0.25 * pulse), 2.0, 22)
 	_ring(ci, c, 22.0 + 6.0 * pulse, 10.0 + 3.0 * pulse, Color(1.0, 0.9, 0.62, 0.7), 2.0, 18)
+
+
+## A short flight of isometric steps leading into a dark doorway. `dir` is the
+## door direction in the current room, so the stairs recede toward that arch.
+func _draw_staircase(ci: CanvasItem, g: Dictionary, t: float) -> void:
+	var c := _p(float(g.x), float(g.y))
+	var dir := str(g.get("dir", "n"))
+	var dv := Vector2(0.0, -1.0)
+	match dir:
+		"s":
+			dv = Vector2(0.0, 1.0)
+		"e":
+			dv = Vector2(1.0, 0.0)
+		"w":
+			dv = Vector2(-1.0, 0.0)
+	var recede := (_p(dv.x * 24.0, dv.y * 24.0) - _p(0.0, 0.0)).normalized()
+	var side := Vector2(-recede.y, recede.x)
+	var victory := str(g.get("kind", "")) == "victory"
+	var glow := Color(1.0, 0.88, 0.58) if victory else Color(1.0, 0.68, 0.34)
+	var pulse := 0.5 + 0.5 * sin(t * 3.0)
+	_soft(ci, c + recede * 24.0 - Vector2(0, 12), 48.0, 30.0, Color(glow.r, glow.g, glow.b, 0.18 + 0.08 * pulse))
+	ci.draw_colored_polygon(_ellipse_pts(c + recede * 28.0 - Vector2(0, 16), 28.0, 17.0, 20), Color(0.025, 0.018, 0.025, 0.96))
+	# Draw from the far step towards the viewer so the treads overlap cleanly.
+	for i in range(5, -1, -1):
+		var k := float(i) / 5.0
+		var center := c + recede * (i * 5.0) - Vector2(0.0, float(i) * 3.0)
+		var half_w := 20.0 - k * 4.0
+		var depth := 5.0
+		var top := PackedVector2Array([
+			center - side * half_w, center + side * half_w,
+			center + side * half_w + recede * depth, center - side * half_w + recede * depth,
+		])
+		var tread := Color(0.28, 0.23, 0.24).lerp(glow, 0.10 + 0.05 * (1.0 - k))
+		ci.draw_colored_polygon(top, tread)
+		ci.draw_polyline(PackedVector2Array([top[0], top[1]]), Color(glow.r, glow.g, glow.b, 0.52), 1.4)
+		ci.draw_colored_polygon(PackedVector2Array([
+			top[0], top[1], top[1] + Vector2(0, 4), top[0] + Vector2(0, 4),
+		]), Color(0.09, 0.07, 0.08, 0.98))
+	_ring(ci, c, 30.0 + pulse * 3.0, 13.0 + pulse * 2.0, Color(glow.r, glow.g, glow.b, 0.55 + 0.25 * pulse), 2.0, 22)
 
 
 func _draw_drop(ci: CanvasItem, d: Dictionary, t: float) -> void:
@@ -849,6 +1052,56 @@ func _draw_weapon_trail(ci: CanvasItem, pl: Player, mkind: String) -> void:
 		ci.draw_line(Vector2(float(a.x), float(a.y)), Vector2(float(b.x), float(b.y)), Color(col.r, col.g, col.b, 0.35 + k * 0.65), maxf(0.6, k * wide), true)
 
 
+## Ranged sprites point right and are pivoted at their grip. The grip is the
+## monk's right-hand anchor in every facing, not a back/off-hand rest pose.
+## Recoil and reload only offset that permanent hand-held pose.
+func _ranged_pose(pl: Player, rspr: String, bobf: float, foot3: Vector2) -> Dictionary:
+	var inf := Atlas.info(rspr)
+	var aim := pl.ranged_aim if pl.ranged_t < 0.6 else pl.face
+	var screen_a := Iso.seen(aim)
+	var pos := foot3 + pl.hand + Vector2(0.0, bobf)
+	var rot := screen_a
+	var dir := Vector2(cos(screen_a), sin(screen_a))
+	var kick := clampf(pl.kick_flash / 0.11, 0.0, 1.0)
+	# Recoil is opposite the shot, with a small rotational kick.
+	pos -= dir * (3.5 * kick)
+	rot -= 0.09 * kick
+	# The last part of the cooldown is a visible reload dip.
+	if pl.shoot_cd > 0.0 and pl.ranged_cd > 0.0:
+		var reload := clampf(1.0 - pl.shoot_cd / pl.ranged_cd, 0.0, 1.0)
+		pos.y += 2.2 * pow(reload, 3.0)
+		rot += 0.12 * sin(reload * PI)
+	var muzzle_dist := maxf(8.0, float(inf.get("w", 16.0)) - float(inf.get("ax", 8.0)) - 1.0)
+	return {
+		"pos": pos, "rot": rot, "dir": dir, "muzzle": pos + dir * muzzle_dist,
+		"front": sin(screen_a) > -0.35, "raise": 1.0,
+	}
+
+
+func _draw_ranged_flash(ci: CanvasItem, pl: Player, ranged_id: String, rp: Dictionary) -> void:
+	if pl.kick_flash <= 0.0 or rp.is_empty():
+		return
+	var k := clampf(pl.kick_flash / 0.11, 0.0, 1.0)
+	var m: Vector2 = rp.muzzle
+	var d: Vector2 = rp.dir
+	var side := Vector2(-d.y, d.x)
+	var col := Color("#dce8ff")
+	match ranged_id:
+		"pistol":
+			col = Color("#ffd08a")
+		"gonne":
+			col = Color("#ff9f3d")
+		"caster":
+			col = Color("#e2f09a")
+	_soft(ci, m, 18.0, 18.0, Color(col.r, col.g, col.b, 0.55 * k))
+	var star := PackedVector2Array([
+		m + d * (8.0 * k), m + side * 2.2, m - d * 2.0, m - side * 2.2,
+	])
+	ci.draw_colored_polygon(star, Color(col.r, col.g, col.b, 0.9 * k))
+	ci.draw_line(m - d * 4.0, m + d * 10.0 * k, Color(1.0, 0.95, 0.75, 0.8 * k), 1.0, true)
+	ci.draw_line(m - side * 4.0 * k, m + side * 4.0 * k, Color(col.r, col.g, col.b, 0.75 * k), 1.0, true)
+
+
 func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
 	var foot3 := _p(pl.x, pl.y, pl.z)
 	var melee_id := "flail"
@@ -901,6 +1154,10 @@ func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
 
 	# Steel hangs from the hand in eight directional poses and leans into a
 	# blow; hammer and maul are drawn behind or in front of the body by pose.
+	var melee_front := false
+	var melee_pivot := Vector2.ZERO
+	var melee_rot := 0.0
+	var melee_mod := Color.WHITE
 	if weapon_spr != "":
 		var h := _hammer_pose(pl, t)
 		var wp: Dictionary = h
@@ -910,22 +1167,40 @@ func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
 			wp = {"a": float(h.a) * 1.05, "dx": float(h.dx) * 1.2, "dy": float(h.dy) - 5.0, "front": h.front}
 		elif mkind == "hatchet":
 			wp = {"a": float(h.a) + 0.5, "dx": float(h.dx) + 2.0, "dy": float(h.dy) - 4.0, "front": h.front}
-		var wpivot := foot3 + Vector2(float(wp.dx), float(wp.dy) - bobf)
-		var wmod := Color(1, 1, 1, 1)
+		# A barely visible idle sway keeps the held weapons alive between blows.
+		if not swinging and pl.act != "wind" and pl.slam_t < 0.0:
+			wp["a"] = float(wp.a) + sin(t * 2.4 + float(pl.look)) * 0.025
+			wp["dy"] = float(wp.dy) + sin(t * 2.4) * 0.45
+		melee_pivot = foot3 + Vector2(float(wp.dx), float(wp.dy) - bobf)
+		melee_rot = float(wp.a)
+		melee_mod = Color(1, 1, 1, 1)
 		if mkind == "hammer":
-			wmod = Color(1.0, 0.7, 0.36, 1.0)
+			melee_mod = Color(1.0, 0.7, 0.36, 1.0)
 		if hot:
-			wmod = Color(1.45, 1.32, 1.08, 1.0)
-		Style.sprite(ci, weapon_spr, wpivot, false, wmod, 1.0, float(wp.a))
+			melee_mod = Color(1.45, 1.32, 1.08, 1.0)
+		melee_front = bool(wp.front)
+		if not melee_front:
+			Style.sprite(ci, weapon_spr, melee_pivot, false, melee_mod, 1.0, melee_rot)
 
-	# The ranged weapon rides on the back.
+	var rspr := ""
+	var rp: Dictionary = {}
 	if ranged_id != "":
-		var rspr := str(WeaponData.sprite_for("ranged", WeaponData.ranged_kind(ranged_id)))
+		rspr = str(WeaponData.sprite_for("ranged", WeaponData.ranged_kind(ranged_id)))
 		if rspr != "":
-			Style.sprite(ci, rspr, foot3 + Vector2(-2.0 if flipv else 2.0, -18.0 - bobf), flipv, Color(1, 1, 1, 0.9), 1.0, 0.0)
+			rp = _ranged_pose(pl, rspr, bobf, foot3)
+			if not bool(rp.front):
+				var ralpha := lerpf(0.9, 1.0, float(rp.raise))
+				Style.sprite(ci, rspr, rp.pos, false, Color(1, 1, 1, ralpha), 1.0, float(rp.rot))
 
 	# The robed body with the web shader's lean, rippling hem and alternating feet.
 	Style.draw_atlas_posed(ci, spr, foot3 + Vector2(0.0, bobf), flipv, mod, flash, float(pose.tilt), int(pose.wave), int(pose.amp), float(pose.step))
+
+	# Weapons aimed toward the camera are drawn over the robe; weapons aimed
+	# away remain behind it, just like the melee weapon's front flag.
+	if weapon_spr != "" and melee_front:
+		Style.sprite(ci, weapon_spr, melee_pivot, false, melee_mod, 1.0, melee_rot)
+	if not rp.is_empty() and bool(rp.front):
+		Style.sprite(ci, rspr, rp.pos, false, Color.WHITE, 1.0, float(rp.rot))
 
 	if mkind == "censer":
 		_draw_chain(ci, pl)
@@ -947,10 +1222,9 @@ func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
 	var gr := 30.0 if swinging else 16.0
 	_soft(ci, _p(pl.cx, pl.cy, pl.cz), gr, gr, Color(gcol.r, gcol.g, gcol.b, 0.5 if swinging else 0.26))
 
-	# Muzzle flash of a shot just fired.
-	if pl.kick_flash > 0.0:
-		var hdir := Vector2(cos(Iso.seen(pl.face)), sin(Iso.seen(pl.face)) * 0.5).normalized()
-		_soft(ci, foot3 + pl.hand + hdir * 12.0, 16.0, 16.0, Color(1.0, 0.85, 0.5, 0.6 * clampf(pl.kick_flash / 0.08, 0.0, 1.0)))
+	# Muzzle flash of a shot just fired, at the barrel tip rather than the hand.
+	if rspr != "":
+		_draw_ranged_flash(ci, pl, ranged_id, rp)
 
 
 
@@ -1164,6 +1438,8 @@ func _draw_door_hints(ci: CanvasItem, game, t: float) -> void:
 	if bool(game.locked):
 		return
 	for d in game.room.doors:
+		if bool(d.get("hidden", false)) or bool(d.get("stairs_only", false)):
+			continue
 		var nid := int(d.get("to", -1))
 		if nid < 0 or nid >= game.nodes.size():
 			continue

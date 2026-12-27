@@ -90,9 +90,14 @@ static func _map_cells(g: Game) -> Array:
 			state = "done"
 		elif bool(n.get("visited", false)):
 			state = "open"
+		var visible_links: Array = []
+		for dir in n.links:
+			var target_id := int(n.links[dir])
+			if target_id >= 0 and target_id < g.nodes.size() and bool(g.nodes[target_id].get("seen", false)):
+				visible_links.append(str(dir))
 		out.append({
 			"id": int(n.id), "gx": int(n.gx), "gy": int(n.gy), "kind": str(n.kind),
-			"links": n.links.keys(), "state": state,
+			"links": visible_links, "state": state,
 		})
 	return out
 
@@ -123,7 +128,7 @@ static func _floor_map(u: UIKit, g: Game, right: float, top: float) -> void:
 	var oy := top
 	var steps := {"n": Vector2(6.5, -3.25), "s": Vector2(-6.5, 3.25), "e": Vector2(6.5, 3.25), "w": Vector2(-6.5, -3.25)}
 	var tints := {"hub": Color("#94806c"), "start": Color("#94806c"), "combat": Color("#94806c"),
-		"relic": Color("#dca645"), "chapel": Color("#efe3c0"), "warden": Color("#d3392f"), "boss": Color("#d3392f")}
+		"relic": Color("#dca645"), "chapel": Color("#efe3c0"), "warden": Color("#d3392f"), "boss": Color("#d3392f"), "basement": Color("#b8a47a")}
 	# Passages.
 	for c in cells:
 		if str(c.state) == "known":
@@ -168,6 +173,9 @@ static func _floor_map(u: UIKit, g: Game, right: float, top: float) -> void:
 				u.ci.draw_rect(Rect2(mx - 3.0, my - 3.0, 6.0, 4.0), col, true)
 				u.ci.draw_rect(Rect2(mx - 3.0, my + 1.0, 2.0, 2.0), col, true)
 				u.ci.draw_rect(Rect2(mx + 1.0, my + 1.0, 2.0, 2.0), col, true)
+			"basement":
+				for si in 3:
+					u.ci.draw_rect(Rect2(mx - 4.0 + si, my - 3.0 + si * 2.0, 8.0 - si * 2.0, 1.0), col, true)
 
 
 static func _toast(u: UIKit, g: Game) -> void:
@@ -260,6 +268,10 @@ static func draw(u: UIKit, g: Game, focus_id: String, bar: Enemy, tut: Dictionar
 	# Notifications and boss bar.
 	if notifications:
 		_toast(u, g)
+	var interaction := g.interaction_hint()
+	if interaction != "":
+		var hint_w := minf(440.0, u.vp.x - 80.0)
+		Style.wrapped(u.ci, fb, Vector2((u.vp.x - hint_w) * 0.5, u.vp.y - 112.0), interaction, 10, Style.BONE, hint_w, 1, 1, true)
 	if bar != null:
 		_boss_bar(u, g, bar)
 	_tutorial(u, g, tut)

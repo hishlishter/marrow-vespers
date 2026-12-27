@@ -11,7 +11,7 @@ static func _add(nodes: Array, taken: Dictionary, gx: int, gy: int, kind: String
 	var n := {
 		"id": nodes.size(), "gx": gx, "gy": gy, "kind": kind, "links": {},
 		"seen": false, "visited": false, "step": step, "relic": false,
-		"cleared": kind == "start" or kind == "relic" or kind == "chapel",
+		"cleared": kind == "start" or kind == "relic" or kind == "chapel" or kind == "basement",
 	}
 	nodes.append(n)
 	taken["%d,%d" % [gx, gy]] = true
@@ -44,8 +44,19 @@ static func gen_floor(rng: Iso.Rng, hour: int, loop: int) -> Array:
 	var taken: Dictionary = {}
 	var start := _add(nodes, taken, 0, 0, "start", 0)
 	if hour >= 4:
-		_branch(nodes, taken, start, "boss", ["n"], rng)
+		var boss := _branch(nodes, taken, start, "boss", ["n"], rng)
 		_branch(nodes, taken, start, "chapel", ["e", "w"], rng)
+		# The bishop's hall opens onto a separate basement. It is deliberately
+		# north of the boss so the descent does not reuse the entrance corridor.
+		if not boss.is_empty():
+			var bx := int(boss.gx)
+			var by := int(boss.gy) - 1
+			# Keep the graph invariant even if the boss branch is changed later:
+			# never overwrite a room already occupying the basement coordinate.
+			if not taken.has("%d,%d" % [bx, by]):
+				var basement := _add(nodes, taken, bx, by, "basement", int(boss.step) + 1)
+				boss.links["n"] = basement.id
+				basement.links["s"] = boss.id
 		return nodes
 	# The way runs away from the camera: north and west, so exits stay in sight.
 	var counts := [3, 3, 4, 4]

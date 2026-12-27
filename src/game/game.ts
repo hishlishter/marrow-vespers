@@ -588,6 +588,10 @@ export class Game {
       p.face = -Math.PI / 2;
     }
     p.look = octant(p.face);
+    p.rangedRaise = 0;
+    p.rangedT = 99;
+    p.rangedAim = p.face;
+    p.rangedCd = 0;
     p.z = 0;
     p.cx = p.x;
     p.cy = p.y;

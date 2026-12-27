@@ -18,6 +18,9 @@ var title_panel := ""
 var title_from := 0
 var hub_from := 0
 var altar_kind := ""
+## A pedestal identifies one weapon; an empty value means the loadout bar's
+## full melee/ranged rack (or the vow panel).
+var altar_weapon := ""
 var how_open := false
 var focus_id := "title_begin"
 var input_guard := 0.0
@@ -182,7 +185,8 @@ func _process(delta: float) -> void:
 			game.wash_a = maxf(0.0, game.wash_a - dt * 1.5)
 			hub.update(dt)
 			if hub.active_spot >= 0 and hub.active_spot < hub.room.hub.spots.size():
-				_open_altar(str(hub.room.hub.spots[hub.active_spot].k))
+				var spot: Dictionary = hub.room.hub.spots[hub.active_spot]
+				_open_altar(str(spot.k), str(spot.get("id", "")))
 		else:
 			_update_tutorial()
 			game.update(dt)
@@ -214,17 +218,20 @@ func _update_world_position() -> void:
 
 func _update_fog(dt: float) -> void:
 	var target := 0.0
+	var cave := not in_hub and game != null and game.room != null and game.room.is_cave
 	if Save.fog and mode != "title":
 		if mode == "hour" or mode == "dead" or mode == "won":
 			target = 0.35
 		else:
-			target = 0.72
+			# Cave tunnels have less ambient light and a denser drifting mist.
+			target = 1.0 if cave else 0.72
 	_fog_mix = move_toward(_fog_mix, target, dt * 1.6)
 	_fog_layer.visible = _fog_mix > 0.004
 	if _fog_layer.visible:
 		var th: Dictionary = Content.theme_for(game.hour, in_hub)
 		_fog_mat.set_shader_parameter("u_time", _now)
 		_fog_mat.set_shader_parameter("u_mist", _fog_mix)
+		_fog_mat.set_shader_parameter("u_cave", 1.0 if cave else 0.0)
 		_fog_mat.set_shader_parameter("u_fog", th.fog)
 		_fog_mat.set_shader_parameter("u_aspect", _vp.x / maxf(1.0, _vp.y))
 
@@ -349,6 +356,8 @@ func _default_focus(m: String) -> String:
 		"dead", "won":
 			return "end_again"
 		"altar":
+			if altar_weapon != "":
+				return "altar_%s_%s" % [altar_kind, altar_weapon]
 			if altar_kind == "melee":
 				var mid := hub.sel_melee if hub.sel_melee in Content.MELEE else str(Content.MELEE[0])
 				return "altar_melee_" + mid
@@ -366,6 +375,7 @@ func _to_hub(from: int) -> void:
 	_prev_cine = ""
 	_tut = {}
 	altar_kind = ""
+	altar_weapon = ""
 	game.fade = 1.0
 	game.wash_a = 0.0
 	hub_from = clampi(from, 0, Content.HOURS.size() - 1)
@@ -385,6 +395,7 @@ func _to_title() -> void:
 	_prev_cine = ""
 	_tut = {}
 	altar_kind = ""
+	altar_weapon = ""
 	hub_from = 0
 	title_from = 0
 	in_hub = false
@@ -393,11 +404,20 @@ func _to_title() -> void:
 	Sfx.play("ui", 0.9, 0.6)
 
 
-func _open_altar(kind: String) -> void:
+func _open_altar(kind: String, weapon_id: String = "") -> void:
 	if mode != "play" or not in_hub:
 		return
+	# A pedestal opens just its own weapon. The loadout bar still passes an
+	# empty id and therefore shows the complete rack for that slot.
+	if kind not in ["melee", "ranged", "vow"]:
+		return
+	if kind == "vow":
+		weapon_id = ""
+	elif weapon_id != "":
+		if not Content.WEAPONS.has(weapon_id) or str(Content.WEAPONS[weapon_id].slot) != kind:
+			return
 	altar_kind = kind
-	hub.disarm_altar(kind)
+	altar_weapon = weapon_id
 	hub.active_spot = -1
 	_set_mode("altar")
 	Sfx.play("ui", 1.0, 0.7)
@@ -407,6 +427,7 @@ func _close_altar() -> void:
 	if mode != "altar":
 		return
 	hub.close_panel()
+	altar_weapon = ""
 	_set_mode("play")
 	focus_id = ""
 
@@ -428,6 +449,7 @@ func _try_enter_night() -> void:
 	game.new_run(hub_from, hub.sel_melee, hub.sel_ranged, hub.sel_vow)
 	in_hub = false
 	altar_kind = ""
+	altar_weapon = ""
 	_card = {}
 	_prev_cine = ""
 	_tut = {}
@@ -670,15 +692,18 @@ func _activate(id: String) -> void:
 			_close_altar()
 		elif id.begins_with("altar_melee_"):
 			hub.pick_weapon("melee", id.substr(12))
+			altar_weapon = ""
 			_set_mode("play")
 			focus_id = ""
 		elif id.begins_with("altar_ranged_"):
 			hub.pick_weapon("ranged", id.substr(13))
+			altar_weapon = ""
 			_set_mode("play")
 			focus_id = ""
 		elif id.begins_with("altar_vow_"):
 			var v := id.substr(10)
 			hub.pick_vow("" if v == "none" else v)
+			altar_weapon = ""
 			_set_mode("play")
 			focus_id = ""
 		input_guard = maxf(input_guard, 0.25)
@@ -815,7 +840,7 @@ func _draw_ui() -> void:
 		"hour":
 			PanelUI.draw_hour(u, game, focus_id)
 		"altar":
-			HubUI.draw_altar(u, hub, altar_kind, focus_id)
+			HubUI.draw_altar(u, hub, altar_kind, focus_id, altar_weapon)
 		"pause":
 			if how_open:
 				PanelUI.draw_how(u, "panel_back", focus_id)
@@ -1083,8 +1108,12 @@ func _demo_step(dt: float) -> void:
 				_demo_advance()
 		"bosskill":
 			if _demo_t >= 0.1 and mode == "play" and game.boss != null:
+				# Fast-forward the real end cinematic so boss_slain() runs through
+				# the same path as a gameplay kill.
 				game.boss.phase = 2
-				game.boss_slain()
+				game._boss_zero(game.boss)
+				game.boss.cine_t = 4.4
+				game.boss.update(game, 0.016)
 				_demo_advance()
 		"rot":
 			if _demo_t >= 0.05 and game.room != null:
@@ -1136,7 +1165,9 @@ func _demo_step(dt: float) -> void:
 					game.player.z = 0.0
 				elif game.boss != null and not game.boss.gone:
 					game.boss.phase = 2
-					game.boss_slain()
+					game._boss_zero(game.boss)
+					game.boss.cine_t = 4.4
+					game.boss.update(game, 0.016)
 				elif not bool(game.node.get("cleared", false)):
 					game._clear_room()
 				else:
