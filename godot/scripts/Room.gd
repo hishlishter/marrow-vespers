@@ -53,6 +53,11 @@ var dais: Array = []
 var candles: Array = []
 var doors: Array = []
 var pools: Array = []
+## Stained-glass windows, banners and shutters on the north and west walls.
+## `c` is the distance along the wall in world pixels.
+var panes: Array = []
+## Light shafts in room-screen pixels: {x0, y0, x1, y1, w0, w1, c}.
+var shafts: Array = []
 var waves: Array = []
 var altar: Dictionary = {}
 var exit: Dictionary = {}
@@ -90,6 +95,7 @@ static func build(node: Dictionary, p_hour: int, p_loop: int, rng: Iso.Rng) -> R
 	]
 	r._layout(node, rng)
 	r._place_candles(node, rng)
+	r._build_wall_panes()
 	if r.kind == "combat" and r.hour > 0:
 		var n := rng.int_range(0, mini(3, 1 + r.hour))
 		for i in n:
@@ -103,6 +109,81 @@ static func build(node: Dictionary, p_hour: int, p_loop: int, rng: Iso.Rng) -> R
 				r.pools.append({"x": px, "y": py, "r": rng.range_f(26.0, 42.0), "seed": rng.range_f(0.0, 99.0)})
 	r.waves = r._make_waves(node, p_hour, p_loop, rng)
 	return r
+
+
+## Wall decoration and the shafts that fall from every stained-glass lancet.
+## Mirrors paint.ts: bays sit between pilasters, avoid doors and follow the
+## hour's theme (cells at Compline, banners at Matins, glass otherwise).
+func _build_wall_panes() -> void:
+	panes.clear()
+	shafts.clear()
+	if kind == "boss":
+		# One great rose window above the bishop's throne.
+		var cs := w * 0.5 * Iso.C
+		var zc := wall - 44.0
+		shafts.append({
+			"x0": cs, "y0": cs * 0.5 - zc,
+			"x1": cs + 14.0 - 218.0, "y1": (cs + 14.0 + 218.0) * 0.5,
+			"w0": 32.0 * 0.8, "w1": 32.0 * 2.1, "c": Color(1.0, 0.72, 0.5),
+		})
+		return
+	var free: Array = []
+	for face in ["n", "w"]:
+		var length: float = lu if face == "n" else lv
+		var mid: float = length * 0.5
+		var has_door := links.has(face)
+		var first: float = mid - 38.0 - ceilf((mid - 38.0) / 64.0) * 64.0
+		var c: float = first
+		while c < length:
+			if c >= 4.0 and c + 12.0 <= length:
+				var bay: float = c + 38.0
+				if bay > 26.0 and bay < length - 26.0 and not (has_door and absf(bay - mid) < 40.0):
+					free.append({"face": face, "screen": bay, "c": bay * Iso.AX})
+			c += 64.0
+	# Shuffle into a stable per-room order so glass, cells and banners spread
+	# over both visible walls without changing the floor's gameplay RNG.
+	var decor_rng := Iso.Rng.new((int(lu) * 73856093) ^ (int(lv) * 19349663) ^ (hour + 1) * 83492791 ^ hash(kind))
+	(decor_rng as Iso.Rng).shuffle(free)
+	for i in free.size():
+		var f: Dictionary = free[i]
+		var pane := {}
+		if kind == "warden" or kind == "chapel":
+			if i % 2 == 1:
+				pane = {"z": 46.0, "half": 11.0, "high": 58.0, "kind": "glass"}
+			else:
+				pane = {"z": wall - 92.0, "half": 13.0, "high": 66.0, "kind": "banner"}
+		elif hour == 1:
+			if i < 4:
+				pane = {"z": 0.0, "half": 19.0, "high": 72.0, "kind": "cell"}
+		elif hour == 3:
+			if i < 3:
+				pane = {"z": wall - 92.0, "half": 13.0, "high": 66.0, "kind": "banner"}
+		elif i < 3:
+			pane = {"z": 44.0, "half": 11.0, "high": 60.0, "kind": "glass"}
+		if pane.is_empty():
+			continue
+		pane["face"] = str(f.face)
+		pane["c"] = float(f.c)
+		pane["screen"] = float(f.screen)
+		pane["seed"] = i
+		panes.append(pane)
+		if str(pane.kind) == "glass":
+			# Where a lancet's moonlight lands on the floor (paint.ts).
+			var z := float(pane.z)
+			var hi := float(pane.high)
+			var half := float(pane.half)
+			var out := (z + hi * 0.42 - 8.0) / 0.6
+			var sc := float(pane.screen) + 0.2 * out
+			var s := 1.0 if str(pane.face) == "n" else -1.0
+			shafts.append({
+				"x0": float(pane.screen) * s,
+				"y0": float(pane.screen) * 0.5 - z - hi * 0.5,
+				"x1": (sc - out) * s,
+				"y1": (sc + out) * 0.5,
+				"w0": half + 3.0,
+				"w1": half * 2.0 + 9.0,
+				"c": Content.theme_for(hour, kind == "hub").moon,
+			})
 
 
 func _hits(a: Rect2, b: Rect2, gap: float) -> bool:

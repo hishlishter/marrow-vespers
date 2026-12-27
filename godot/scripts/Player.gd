@@ -63,6 +63,24 @@ var _prev_dash := false
 var _prev_rite := false
 var _ghost_acc := 0.0
 var _trail_acc := 0.0
+## The striking head of the melee weapon in floor coordinates, for the
+## swinging animation (the censer's chain is simulated around the hand).
+var cx := 0.0
+var cy := 0.0
+var cz := 0.0
+var cvx := 0.0
+var cvy := 0.0
+var ca := PI * 0.5
+var cr := 0.0
+var pcx := 0.0
+var pcy := 0.0
+var la := NAN
+var lr := 0.0
+var aimA := 0.0
+var trail: Array = []
+## Time since a hammer/maul blow was released, and the direction it fell in.
+var slam_t := -1.0
+var slam_aim := 0.0
 
 
 func reset_room(dash_steps: int) -> void:
@@ -77,6 +95,21 @@ func reset_room(dash_steps: int) -> void:
 	_prev_ranged = false
 	_prev_dash = false
 	_prev_rite = false
+	cx = x
+	cy = y
+	cz = z
+	cvx = 0.0
+	cvy = 0.0
+	ca = PI * 0.5
+	cr = 0.0
+	pcx = x
+	pcy = y
+	la = NAN
+	lr = 0.0
+	aimA = face
+	trail.clear()
+	slam_t = -1.0
+	slam_aim = face
 
 
 func hand_screen() -> Vector2:
@@ -99,6 +132,8 @@ func update(g, dt: float) -> void:
 	shoot_cd = maxf(0.0, shoot_cd - dt)
 	dash_cd = maxf(0.0, dash_cd - dt)
 	kick_flash = maxf(0.0, kick_flash - dt)
+	if slam_t >= 0.0:
+		slam_t += dt
 	# Ghosts.
 	var gi := ghosts.size() - 1
 	while gi >= 0:
@@ -131,6 +166,12 @@ func update(g, dt: float) -> void:
 		elif move_mag > 0.2:
 			_face_to(atan2(fdir.y, fdir.x))
 
+	# Look direction and hand anchor (also needed by the swinging weapon head).
+	look = Iso.octant(face)
+	var lk: Array = LOOKS[look]
+	flip = lk[1]
+	hand = Vector2(float(lk[2]), float(lk[3]))
+
 	# A click that closed a menu (or pressed a HUD button) must not swing the weapon.
 	var blocked: bool = g.main != null and g.main.input_guard > 0.0
 	var melee_held := Input.is_action_pressed("melee") and not blocked
@@ -148,7 +189,7 @@ func update(g, dt: float) -> void:
 		_ghost_acc += dt * 30.0
 		if _ghost_acc >= 1.0:
 			_ghost_acc -= 1.0
-			ghosts.append({"x": x, "y": y, "look": look, "flip": flip, "t": 0.0})
+			ghosts.append({"x": x, "y": y, "z": z, "look": look, "flip": flip, "t": 0.0})
 		if mods.trail:
 			_trail_acc += dt * 26.0
 			if _trail_acc >= 1.0:
@@ -184,6 +225,7 @@ func update(g, dt: float) -> void:
 			act_t = 0.0
 			charge = 0.0
 			atk_angle = face
+			slam_t = -1.0
 			Sfx.play("wind", 1.0, 0.7)
 	elif mkind == "censer" and melee_held and act == "sweep" and hit_done and act_t >= _sweep_dur(mst) * 0.75:
 		# Flow from a held sweep straight into the whirl.
@@ -228,6 +270,8 @@ func update(g, dt: float) -> void:
 				hurl_dir = face
 				hurl_len = Content.REACH * float(mst.reach) * float(mods.reach) * 2.6
 				hurl_tip = Vector2(x + cos(hurl_dir) * hurl_len, y + sin(hurl_dir) * hurl_len)
+				trail.clear()
+				la = NAN
 				g.hurl_chain(self, hurl_dir, hurl_len, 13.0 * float(mst.dmg) * float(mods.meleeDmg), mst)
 				act = "hurl"
 				act_t = 0.0
@@ -249,6 +293,8 @@ func update(g, dt: float) -> void:
 				slam_r = (70.0 if full else 48.0) * float(mods.slam) * float(mst.reach)
 				slam_pt = Vector2(x + cos(face) * 50.0 * float(mst.reach), y + sin(face) * 50.0 * float(mst.reach))
 				slam_full = full
+				slam_t = 0.0
+				slam_aim = face
 				var dmg: float = (25.0 + 27.0 * charge) * float(mst.dmg) * float(mods.meleeDmg)
 				g.melee_slam(self, slam_pt, slam_r, dmg, mst, {"ash": int(mst.ash), "crit": true, "stun": 0.42 if mkind == "hammer" else 0.5, "full": full, "kb": 400.0 if full else 270.0})
 				act = "recover"
@@ -260,8 +306,10 @@ func update(g, dt: float) -> void:
 			if act_t >= 0.2:
 				act = "none"
 				act_t = 0.0
+				slam_t = -1.0
 		_:
 			act = "none"
+			slam_t = -1.0
 
 	# ------------------------------------------------------------------ rite
 	if rite_down and rot >= float(Content.RITE_COST):
@@ -286,24 +334,123 @@ func update(g, dt: float) -> void:
 		var sp: float = Content.PLAYER_SPEED * float(mods.speed) * pace
 		var d := fl * (sp * minf(1.0, mlen) * dt)
 		g.move_player(self, d.x, d.y)
-		walk += dt * 9.0 * (sp / 162.0)
+		walk += dt * 7.5 * (sp / 162.0)
 		moving = move_mag
 	else:
 		moving = 0.0
 		walk += dt * 2.0
 
-	bob = absf(sin(walk)) * 1.6 if moving > 0.1 else 0.0
+	# The web's walking cadence: two bobbing half-steps per stride.
+	var walking := moving > 0.08 and dash_t <= 0.0
+	var step := sin(walk * PI)
+	if walking:
+		bob = roundf(absf(step) * 2.2)
+	else:
+		bob = 1.0 if sin(float(g.time) * 2.4) > 0.4 else 0.0
 
-	# Look direction and hand anchor.
-	look = Iso.octant(face)
-	var lk: Array = LOOKS[look]
-	flip = lk[1]
-	hand = Vector2(float(lk[2]), float(lk[3]))
+	_update_weapon_head(g, dt, mst, mkind)
+	for q in trail:
+		q.t = float(q.t) + dt
+	var keep: Array = []
+	for q in trail:
+		if float(q.t) < 0.15:
+			keep.append(q)
+	trail = keep
 
 	_prev_melee = melee_held
 	_prev_ranged = ranged_held
 	_prev_dash = Input.is_action_pressed("dash") and not blocked
 	_prev_rite = Input.is_action_pressed("rite") and not blocked
+
+
+func _place_head(a: float, r: float, zoff: float) -> void:
+	pcx = cx
+	pcy = cy
+	cx = x + cos(a) * r
+	cy = y + sin(a) * r
+	cz = z + zoff
+	cvx = (cx - pcx) * 20.0
+	cvy = (cy - pcy) * 20.0
+	cr = r
+	aimA = a
+
+
+## At rest the chain hangs from the monk's hand and settles with a spring.
+func _hang_head(dt: float) -> void:
+	var out: float = float(LOOKS[look][2]) * sqrt(0.5)
+	var rx := x + out + 3.0
+	var ry := y - out + 3.0
+	var far := Vector2(cx - rx, cy - ry).length() > 60.0
+	var k := 70.0 if far else 140.0
+	cvx += ((rx - cx) * k - cvx * 6.0) * dt
+	cvy += ((ry - cy) * k - cvy * 6.0) * dt
+	cx += cvx * dt
+	cy += cvy * dt
+	cz = lerpf(cz, z + 9.0, 1.0 - exp(-dt * 12.0))
+	pcx = cx
+	pcy = cy
+
+
+## Advances the visible weapon head along the same arc the blow sweeps.
+## The censer's head and chain come from this state; for steel it lets the
+## sprite lean into the cut and feeds the spark trail.
+func _update_weapon_head(g, dt: float, mst: Dictionary, mkind: String) -> void:
+	var swinging: bool = (mkind == "censer" or mkind == "hatchet") and (act == "sweep" or act == "whirl" or act == "hurl")
+	if swinging:
+		var reach: float = Content.REACH * float(mst.reach) * float(g.mods.reach)
+		var aa := face
+		var rr := reach * 0.6
+		var zz := 16.0
+		match act:
+			"sweep":
+				var k := clampf(act_t / maxf(0.01, _sweep_dur(mst)), 0.0, 1.0)
+				aa = atk_angle - 2.0 + 4.0 * Iso.ease_out(k)
+				rr = reach * (0.4 + 0.6 * sin(minf(1.0, k * 1.5) * PI * 0.5))
+				zz = 14.0 if mkind == "hatchet" else 16.0
+			"whirl":
+				aa = atk_angle + act_t * 26.0
+				rr = reach * minf(1.12, 0.95 + act_t * 0.3)
+				zz = 18.0
+			"hurl":
+				aa = hurl_dir
+				if act_t < 0.12:
+					rr = lerpf(reach * 0.7, hurl_len, Iso.ease_out(clampf(act_t / 0.12, 0.0, 1.0)))
+				else:
+					rr = lerpf(hurl_len, 16.0, pow(clampf((act_t - 0.12) / 0.12, 0.0, 1.0), 1.6))
+				zz = 16.0
+		_place_head(aa, rr, zz)
+	else:
+		_hang_head(dt)
+
+	var hs := hand_screen()
+	var sx := Iso.iso_x(cx, cy)
+	var sy := Iso.iso_y(cx, cy, cz)
+	if swinging:
+		ca = atan2(sy - hs.y, sx - hs.x)
+		if act != "hurl" and not is_nan(la):
+			var n := mini(10, int(ceil(absf(aimA - la) / 0.12)))
+			for i in range(1, n):
+				var a2 := lerpf(la, aimA, float(i) / float(n))
+				var r2 := lerpf(lr, cr, float(i) / float(n))
+				var wx := x + cos(a2) * r2
+				var wy := y + sin(a2) * r2
+				trail.append({"x": Iso.iso_x(wx, wy), "y": Iso.iso_y(wx, wy, cz), "t": dt * (1.0 - float(i) / float(n)), "key": wx + wy})
+		la = NAN if act == "hurl" else aimA
+		lr = cr
+		trail.append({"x": sx, "y": sy, "t": 0.0, "key": cx + cy})
+		# A few sparks and puffs fly from the head as it sweeps.
+		if mkind == "censer":
+			if randf() < dt * 40.0:
+				g.add_fx({"kind": "puff", "x": cx, "y": cy, "z": cz, "dur": 0.3, "r": 3.0, "color": Color(0.62, 0.86, 0.4) if rot >= float(Content.ROT_PERIL) else Color(0.56, 0.5, 0.46)})
+			if randf() < dt * 50.0:
+				g.add_fx({"kind": "burst", "x": cx, "y": cy, "z": cz, "dur": 0.28, "r": 30.0, "n": 1, "color": Color(0.72, 0.9, 0.4) if rot >= float(Content.ROT_TAINT) else Color(1.0, 0.75, 0.36)})
+		elif act == "sweep" and randf() < dt * 26.0:
+			g.add_fx({"kind": "burst", "x": cx, "y": cy, "z": cz, "dur": 0.28, "r": 34.0, "n": 1, "color": Color(0.92, 0.86, 0.74) if mkind == "hatchet" else Color(0.78, 0.7, 0.55)})
+	else:
+		ca = PI * 0.5 - clampf((sx - hs.x) * 0.05, -0.7, 0.7)
+		la = NAN
+		if mkind == "censer" and randf() < dt * 3.5:
+			g.add_fx({"kind": "puff", "x": cx, "y": cy, "z": cz + 8.0, "dur": 0.4, "r": 1.0, "color": Color(0.62, 0.86, 0.4) if rot >= float(Content.ROT_PERIL) else Color(0.56, 0.5, 0.46)})
 
 
 func _start_sweep(g, mst: Dictionary) -> void:
@@ -313,6 +460,7 @@ func _start_sweep(g, mst: Dictionary) -> void:
 	charge = 0.0
 	atk_angle = face
 	hurl_t = -1.0
+	la = NAN
 
 
 func _sweep_dur(mst: Dictionary) -> float:

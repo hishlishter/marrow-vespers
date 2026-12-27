@@ -15,6 +15,8 @@ const ROT := Color("#a9c865")
 const DIMTEXT := Color("#7d6f60")
 const PANEL_BG := Color(0.075, 0.055, 0.06, 0.93)
 const PANEL_BORDER := Color(0.86, 0.65, 0.27, 0.34)
+const BORDER := Color("#4a3b36")
+const BORDER_HI := Color("#6a5752")
 
 static var _glow_tex: Texture2D = null
 
@@ -164,12 +166,10 @@ static func sprite(ci: CanvasItem, name: String, pos: Vector2, flip: bool = fals
 	var h: float = float(inf.h) * scale_f
 	var ax: float = float(inf.ax) * scale_f
 	var ay: float = float(inf.ay) * scale_f
-	# Pivot at 'pos'; flip mirrors around the pivot.
-	var rect := Rect2(0, 0, w, h)
-	if flip:
-		rect = Rect2(-w, 0, w, h)
-	if rot != 0.0:
-		ci.draw_set_transform(pos, rot, Vector2.ONE)
+	# Pivot at 'pos'; a negative X scale really mirrors the sprite around it.
+	if flip or rot != 0.0:
+		var sx := -1.0 if flip else 1.0
+		ci.draw_set_transform(pos, rot, Vector2(sx, 1.0))
 		ci.draw_texture_rect_region(tex, Rect2(-ax, -ay, w, h), inf.rect, mod)
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
@@ -188,17 +188,80 @@ static func draw_atlas(ci: CanvasItem, name: String, pivot_screen: Vector2, flip
 	var ax := float(inf.ax)
 	var ay := float(inf.ay)
 	var src: Rect2 = inf.rect
-	var dst := Rect2(pivot_screen.x - ax, pivot_screen.y - ay, w, h)
-	if flip:
-		# Mirror around the pivot: the drawn rectangle keeps its place relative to the pivot.
-		dst = Rect2(pivot_screen.x - (w - ax), pivot_screen.y - ay, w, h)
+	var cut := 0.0
 	if clip_h > 0.0 and clip_h < h:
 		# Reveal only the lower part (rising from the floor): crop top of sprite.
-		var cut := h - clip_h
-		dst = Rect2(dst.position.x, dst.position.y + cut, w, clip_h)
+		cut = h - clip_h
 		src = Rect2(src.position.x, src.position.y + cut, src.size.x, clip_h)
 	var col := mod
 	if tint_flash > 0.0:
 		col = Color(lerpf(mod.r, 1.6, tint_flash), lerpf(mod.g, 1.5, tint_flash), lerpf(mod.b, 1.5, tint_flash), mod.a)
-	ci.draw_texture_rect_region(tex, dst, src, col)
+	var local := Rect2(-ax, -ay + cut, w, h - cut)
+	if flip:
+		ci.draw_set_transform(pivot_screen, 0.0, Vector2(-1.0, 1.0))
+		ci.draw_texture_rect_region(tex, local, src, col)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		ci.draw_texture_rect_region(tex, Rect2(pivot_screen.x + local.position.x, pivot_screen.y + local.position.y, local.size.x, local.size.y), src, col)
+	return true
+
+
+## The character sprite with the web shader's per-row motion: the upper body
+## leans into a stride, the lower robe ripples, and alternating feet lift.
+## `tilt` is the top-edge shift in pixels, `wave` the robe phase (0–3), `amp`
+## its amplitude, and `step` the alternating foot lift.
+static func draw_atlas_posed(ci: CanvasItem, name: String, pivot_screen: Vector2, flip: bool, mod: Color, tint_flash: float, tilt: float, wave: int, amp: int, step: float, clip_h: float = 0.0) -> bool:
+	var inf := Atlas.info(name)
+	if inf.is_empty():
+		return false
+	var tex: Texture2D = inf.tex
+	var w := float(inf.w)
+	var h := float(inf.h)
+	var ax := float(inf.ax)
+	var ay := float(inf.ay)
+	var src: Rect2 = inf.rect
+	var col := mod
+	if tint_flash > 0.0:
+		col = Color(lerpf(mod.r, 1.6, tint_flash), lerpf(mod.g, 1.5, tint_flash), lerpf(mod.b, 1.5, tint_flash), mod.a)
+	var cut := 0.0
+	if clip_h > 0.0 and clip_h < h:
+		cut = h - clip_h
+		src = Rect2(src.position.x, src.position.y + cut, src.size.x, clip_h)
+	# Mirror the whole banded sprite through the canvas transform, so every
+	# horizontal strip is itself flipped, not merely moved to the other side.
+	var ox := pivot_screen.x
+	var oy := pivot_screen.y
+	if flip:
+		ci.draw_set_transform(pivot_screen, 0.0, Vector2(-1.0, 1.0))
+		ox = 0.0
+		oy = 0.0
+	var band := 4.0
+	var ty := cut
+	while ty < h:
+		var bh := minf(band, h - ty)
+		var v := ty / h
+		var o := tilt * (1.0 - v)
+		if amp > 0 and v > 0.55:
+			o += sin(float(wave) * PI * 0.5 + ty * 0.28) * float(amp) * (v - 0.55) / 0.45
+		var shift := roundf(o)
+		if v > 0.87 and absf(step) > 0.01:
+			# The hem splits into a lifted and a planted foot.
+			var mid := int(floor(w * 0.5))
+			for half in 2:
+				var sx0 := 0.0 if half == 0 else float(mid)
+				var sw := float(mid) if half == 0 else w - float(mid)
+				var lift := roundf(maxf(step, 0.0)) if half == 0 else roundf(maxf(-step, 0.0))
+				var sh := minf(bh, h - ty - lift)
+				if sh <= 0.0:
+					continue
+				var sr := Rect2(src.position.x + sx0, src.position.y + ty + lift - cut, sw, sh)
+				var dx := ox - ax + shift + sx0
+				ci.draw_texture_rect_region(tex, Rect2(dx, oy - ay + ty, sw, sh), sr, col)
+		else:
+			var sr2 := Rect2(src.position.x, src.position.y + ty - cut, w, bh)
+			var dx2 := ox - ax + shift
+			ci.draw_texture_rect_region(tex, Rect2(dx2, oy - ay + ty, w, bh), sr2, col)
+		ty += band
+	if flip:
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	return true

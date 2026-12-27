@@ -76,6 +76,11 @@ const GONNE := [
 	"....ddddddeeeed.....", "...deeeeeeeed.......", "..deeedcddd.........", "..dd..cd............",
 	"......cd............", "......cb............", "......cd............", ".......b............",
 ]
+const BONE_END := [
+	"..dddd......", ".deeeed.....", "deeeeeed....", "deeeeeeedddd", "ceeeeeeeeeee", ".ceeeeee1111", ".deeeeee1111",
+	"deeeeeed1111", "deeeeddd1111", "deeedddddddd", "cddddddccccc", ".cdddddb....", "..cdddb.....", "...bbb......",
+]
+const RULE_END := [".dd....", "deed...", "eeeedd.", "deeeeee", "cdddddd", "dedcccc", "dddc...", ".cc...."]
 const CASTER := [
 	"....ddd.....", "...deeed....", "...deedc....", "....ddc.....", ".....dc.....", ".....dc.....",
 	"...ddeedd...", "..deeeeed...", "..dejjjed...", "..dejojod...", "..dejjjed...", "..deooood...",
@@ -227,6 +232,27 @@ static func _build_extras() -> void:
 	_add_extra("pistol", _outlined(_img_from_rows(PISTOL)))
 	_add_extra("gonne", _outlined(_img_from_rows(GONNE)))
 	_add_extra("caster", _outlined(_img_from_rows(CASTER)))
+
+	# Interface pieces shared with the web build: votive candles, the marrow
+	# rule ends and the corruption gauge (the prior's spine, laid on its side).
+	_add_extra("candle", _outlined(_img_from_rows(CANDLE)), -1, 0)
+	_add_extra("candle_out", _outlined(_img_from_rows(CANDLE, {"e": "3", "d": "3", "c": "2", "b": "1"})), -1, 0)
+	_add_extra("bone_end", _img_from_rows(BONE_END), -1, 0)
+	_add_extra("rule_end", _img_from_rows(RULE_END), -1, 0)
+	if _rects.has("spine") and _atlas_tex != null:
+		var atlas_img_ui := _atlas_tex.get_image()
+		var sr_ui: Rect2 = _rects["spine"]
+		if atlas_img_ui != null:
+			var bar := Image.create(120, 16, false, Image.FORMAT_RGBA8)
+			bar.fill(Color(0, 0, 0, 0))
+			for i in 3:
+				var sx0 := int(sr_ui.position.x) + 1
+				# Repeat the same 40 px length three times, as the web build does.
+				var sy0 := int(sr_ui.position.y) + 10
+				var seg := atlas_img_ui.get_region(Rect2i(sx0, sy0, 16, 40))
+				seg.rotate_90(ClockDirection.COUNTERCLOCKWISE)
+				bar.blit_rect(seg, Rect2i(0, 0, seg.get_width(), seg.get_height()), Vector2i(i * 40, 0))
+			_add_extra("spine_bar", bar, -1, 0)
 
 	# Nimbus (golden halo behind elites).
 	var nimbus := Image.create(28, 11, false, Image.FORMAT_RGBA8)

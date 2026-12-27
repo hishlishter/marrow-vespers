@@ -110,48 +110,56 @@ const RANGED_STYLE := {
 const WEAPONS := {
 	"flail": {
 		"id": "flail", "slot": "melee",
+		"icon": "censer", "stats": {"dmg": 3, "speed": 4, "reach": 4},
 		"name": {"ru": "Кадильная цепь", "en": "Censer Chain"},
 		"text": {"ru": "Быстрые широкие взмахи. Удержание — вихрь, отпускание — бросок на длинной цепи. Зажигает свечи.", "en": "Fast wide sweeps. Hold to whirl, release to hurl on a long chain. Lights candles."},
 		"short": {"ru": "Быстрая дуга · удержание: вихрь и бросок", "en": "Fast arc · hold: whirl and hurl"},
 	},
 	"hammer": {
 		"id": "hammer", "slot": "melee",
+		"icon": "hammer", "stats": {"dmg": 4, "speed": 3, "reach": 3},
 		"name": {"ru": "Молот сбора", "en": "Toll Hammer"},
 		"text": {"ru": "Тяжёлый удар по площади. Сбивает весь пепел с врага. Удержание — сокрушительная атака.", "en": "Heavy area blow. Tolls all ash on a foe. Hold for a crushing blow."},
 		"short": {"ru": "Удар по площади · сбивает весь пепел", "en": "Area slam · tolls all ash"},
 	},
 	"cleaver": {
 		"id": "cleaver", "slot": "melee",
+		"icon": "hatchet", "stats": {"dmg": 2, "speed": 5, "reach": 2},
 		"name": {"ru": "Топор послушника", "en": "Acolyte’s Cleaver"},
 		"text": {"ru": "Очень быстрые взмахи с коротким замахом. Меньше урона, но враг не успевает ответить.", "en": "Very fast swings with a short wind-up. Less damage, but foes rarely answer."},
 		"short": {"ru": "Очень быстро · короткий замах", "en": "Very fast · short reach"},
 	},
 	"maul": {
 		"id": "maul", "slot": "melee",
+		"icon": "maul", "stats": {"dmg": 5, "speed": 1, "reach": 4},
 		"name": {"ru": "Булава понтифика", "en": "Pontiff’s Maul"},
 		"text": {"ru": "Медленный, но огромный удар. Бьёт дальше и сильнее молота, сбивает пепел.", "en": "Slow but enormous blow. Reaches further and hits harder than the hammer, tolls ash."},
 		"short": {"ru": "Медленно · огромный урон и дальность", "en": "Slow · huge damage and reach"},
 	},
 	"xbow": {
 		"id": "xbow", "slot": "ranged",
+		"icon": "xbow", "stats": {"dmg": 3, "speed": 4, "reach": 4},
 		"name": {"ru": "Костяной арбалет", "en": "Bone Crossbow"},
 		"text": {"ru": "Меткий болт на средней дистанции. Быстрая перезарядка.", "en": "Accurate bolt at mid range. Quick reload."},
 		"short": {"ru": "Точный болт · быстрая перезарядка", "en": "Accurate bolt · quick reload"},
 	},
 	"pistol": {
 		"id": "pistol", "slot": "ranged",
+		"icon": "pistol", "stats": {"dmg": 3, "speed": 3, "reach": 2},
 		"name": {"ru": "Реликварий-пистоль", "en": "Reliquary Pistol"},
 		"text": {"ru": "Веер из трёх освящённых дробин в упор. Хорош против толпы.", "en": "A fan of three blessed pellets up close. Good against a crowd."},
 		"short": {"ru": "Веер из трёх дробин · в упор", "en": "Three-pellet fan · close range"},
 	},
 	"gonne": {
 		"id": "gonne", "slot": "ranged",
+		"icon": "gonne", "stats": {"dmg": 5, "speed": 1, "reach": 3},
 		"name": {"ru": "Кадильная пищаль", "en": "Censer Handgonne"},
 		"text": {"ru": "Тяжёлый заряд с дымом: отмечает врагов пеплом и отбрасывает.", "en": "Heavy smoking charge: marks foes with ash and knocks them back."},
 		"short": {"ru": "Тяжёлый заряд · пепел и отбрасывание", "en": "Heavy charge · ash and knockback"},
 	},
 	"caster": {
 		"id": "caster", "slot": "ranged",
+		"icon": "caster", "stats": {"dmg": 4, "speed": 2, "reach": 3},
 		"name": {"ru": "Лампадомёт", "en": "Votive Caster"},
 		"text": {"ru": "Бросает горящую лампаду: взрыв огня на земле и свет для погасших свечей.", "en": "Lobs a burning votive: a burst of fire on the ground and light for cold candles."},
 		"short": {"ru": "Лампада по дуге · огонь и свет свечам", "en": "Lobbed votive · fire and light"},
@@ -161,29 +169,35 @@ const WEAPONS := {
 const VOWS := [
 	{
 		"id": "silence",
+		"icon": "skullcap",
 		"name": {"ru": "Обет молчания", "en": "Vow of Silence"},
 		"buff": {"ru": "Урон ближнего боя +25%.", "en": "Melee damage +25%."},
 		"debuff": {"ru": "Пепел и тьма портят тебя на 20% быстрее.", "en": "Ash and darkness corrupt you 20% faster."},
 	},
 	{
 		"id": "candle",
+		"icon": "marrow",
 		"name": {"ru": "Обет свечи", "en": "Vow of the Candle"},
 		"buff": {"ru": "+1 свеча жизни и +15% к радиусу света.", "en": "+1 candle of life and +15% light radius."},
 		"debuff": {"ru": "Скверна от убийств растёт на 30% быстрее.", "en": "Corruption from kills grows 30% faster."},
 	},
 	{
 		"id": "flesh",
+		"icon": "femur",
 		"name": {"ru": "Обет плоти", "en": "Vow of the Flesh"},
 		"buff": {"ru": "Скорость ходьбы +15%, шаг восстанавливается быстрее.", "en": "Walk speed +15%, step recovers faster."},
 		"debuff": {"ru": "Получаемый урон +25%.", "en": "Damage taken +25%."},
 	},
 	{
 		"id": "ash",
+		"icon": "censer",
 		"name": {"ru": "Обет пепла", "en": "Vow of Ash"},
 		"buff": {"ru": "Враг держит +1 пепел, сбор пепла бьёт на 25% сильнее.", "en": "Foes hold +1 ash, and tolling deals 25% more."},
 		"debuff": {"ru": "Мощи дают на 30% больше скверны.", "en": "Relics give 30% more corruption."},
 	},
 ]
+
+const VOW_NONE_ICON := "rosary"
 
 const HOURS := [
 	{
@@ -233,13 +247,13 @@ const FOE_HEIGHT := {"ossicle": 24.0, "penitent": 62.0, "chandler": 64.0, "snuff
 
 ## Visual themes per hour: [ambient (darkness tint), flame tint, fog tint].
 const THEMES := [
-	{"amb": Color(0.34, 0.29, 0.46), "flame": Color(1.0, 0.68, 0.36), "fog": Color(0.26, 0.17, 0.34)},
-	{"amb": Color(0.24, 0.40, 0.38), "flame": Color(1.0, 0.76, 0.42), "fog": Color(0.10, 0.30, 0.22)},
-	{"amb": Color(0.26, 0.36, 0.60), "flame": Color(1.0, 0.76, 0.52), "fog": Color(0.09, 0.20, 0.46)},
-	{"amb": Color(0.46, 0.26, 0.32), "flame": Color(1.0, 0.62, 0.32), "fog": Color(0.44, 0.10, 0.12)},
-	{"amb": Color(0.40, 0.30, 0.50), "flame": Color(1.0, 0.70, 0.40), "fog": Color(0.32, 0.16, 0.28)},
+	{"amb": Color(0.34, 0.29, 0.46), "flame": Color(1.0, 0.68, 0.36), "fog": Color(0.26, 0.17, 0.34), "moon": Color(0.40, 0.50, 0.86)},
+	{"amb": Color(0.24, 0.40, 0.38), "flame": Color(1.0, 0.76, 0.42), "fog": Color(0.10, 0.30, 0.22), "moon": Color(0.32, 0.72, 0.60)},
+	{"amb": Color(0.26, 0.36, 0.60), "flame": Color(1.0, 0.76, 0.52), "fog": Color(0.09, 0.20, 0.46), "moon": Color(0.36, 0.58, 1.00)},
+	{"amb": Color(0.46, 0.26, 0.32), "flame": Color(1.0, 0.62, 0.32), "fog": Color(0.44, 0.10, 0.12), "moon": Color(0.90, 0.26, 0.24)},
+	{"amb": Color(0.40, 0.30, 0.50), "flame": Color(1.0, 0.70, 0.40), "fog": Color(0.32, 0.16, 0.28), "moon": Color(0.90, 0.60, 0.80)},
 ]
-const HUB_THEME := {"amb": Color(0.36, 0.30, 0.46), "flame": Color(1.0, 0.70, 0.38), "fog": Color(0.26, 0.20, 0.36)}
+const HUB_THEME := {"amb": Color(0.36, 0.30, 0.46), "flame": Color(1.0, 0.70, 0.38), "fog": Color(0.26, 0.20, 0.36), "moon": Color(0.50, 0.46, 0.86)}
 
 
 static func relic_by_id(id: String) -> Dictionary:

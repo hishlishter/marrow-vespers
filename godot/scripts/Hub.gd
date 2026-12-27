@@ -21,6 +21,11 @@ var sel_vow := ""
 var toasts: Array = []
 var gate_cd := 0.0
 var _prev_enter := false
+## An altar re-arms for auto-opening only after the monk steps well away
+## from it (> 94 px), the same rule as the web build.
+var armed: Dictionary = {"melee": true, "ranged": true, "vow": true}
+## Hour to start from once the monk walks through the north gate.
+var from_hour := 0
 
 
 func _init(main_ref = null) -> void:
@@ -30,6 +35,9 @@ func _init(main_ref = null) -> void:
 
 
 func build() -> void:
+	sync_loadout()
+	toasts.clear()
+	armed = {"melee": true, "ranged": true, "vow": true}
 	room = RoomData.build({"id": -1, "kind": "hub", "links": {}, "step": 0, "cleared": true}, 0, 0, rng)
 	player = Player.new()
 	player.x = room.w * 0.5
@@ -42,10 +50,41 @@ func build() -> void:
 	var lk: Array = Player.LOOKS[player.look]
 	player.flip = lk[1]
 	player.hand = Vector2(float(lk[2]), float(lk[3]))
+	player.reset_room(1)
 	near_spot = -1
 	active_spot = -1
 	gate_cd = 0.0
 	snap_cam()
+
+
+func sync_loadout() -> void:
+	sel_melee = Save.loadout_melee if Save.loadout_melee in Content.MELEE else ""
+	sel_ranged = Save.loadout_ranged if Save.loadout_ranged in Content.RANGED else ""
+	sel_vow = Save.loadout_vow if Content.vow_by_id(Save.loadout_vow) != null else ""
+
+
+func pick_weapon(slot: String, id: String) -> void:
+	if slot == "melee" and id in Content.MELEE:
+		sel_melee = id
+	elif slot == "ranged" and id in Content.RANGED:
+		sel_ranged = id
+	else:
+		return
+	Save.set_loadout(sel_melee, sel_ranged, sel_vow)
+	close_panel()
+	Sfx.play("relic", 1.0, 0.9)
+
+
+func pick_vow(id: String) -> void:
+	sel_vow = id if Content.vow_by_id(id) != null else ""
+	Save.set_loadout(sel_melee, sel_ranged, sel_vow)
+	close_panel()
+	Sfx.play("relic" if sel_vow != "" else "pick", 1.0, 0.9)
+
+
+func disarm_altar(kind: String) -> void:
+	if kind == "melee" or kind == "ranged" or kind == "vow":
+		armed[kind] = false
 
 
 func ready() -> bool:
@@ -56,12 +95,12 @@ func close_panel() -> void:
 	if active_spot >= 0:
 		active_spot = -1
 		Sfx.play("ui", 0.9, 0.6)
-	# Require stepping away before the altar opens again.
-	near_spot = 0
+	near_spot = -1
 	for i in room.hub.spots.size():
 		var sp: Dictionary = room.hub.spots[i]
-		if Vector2(player.x, player.y).distance_to(Vector2(float(sp.x), float(sp.y))) < 58.0:
+		if Vector2(player.x, player.y).distance_to(Vector2(float(sp.x), float(sp.y))) < 60.0:
 			near_spot = i
+			break
 
 
 func toast(title_key: String, sub_key: String = "", tone: String = "bone") -> void:
@@ -92,7 +131,7 @@ func update(dt: float) -> void:
 			player.x = p.x
 			player.y = p.y
 			player.face = lerp_angle(player.face, atan2(dir.y, dir.x), 0.3)
-			player.walk += dt * 9.0
+			player.walk += dt * 7.5
 			player.moving = mlen
 			player.bob = absf(sin(player.walk)) * 1.5
 		else:
@@ -103,22 +142,34 @@ func update(dt: float) -> void:
 		var lk: Array = Player.LOOKS[player.look]
 		player.flip = lk[1]
 		player.hand = Vector2(float(lk[2]), float(lk[3]))
+		# Let the censer hang and sway while walking around the armoury.
+		player._hang_head(dt)
+		var hs := player.hand_screen()
+		player.ca = atan2(Iso.iso_y(player.cx, player.cy, player.cz) - hs.y, Iso.iso_x(player.cx, player.cy) - hs.x)
 
-		# Walking up to an altar opens its panel.
+		# Walking up to an altar opens its panel. It stays closed after Back
+		# until the monk has stepped well away from it.
 		var hit := -1
+		var near := -1
 		for i in room.hub.spots.size():
 			var sp: Dictionary = room.hub.spots[i]
-			if Vector2(player.x, player.y).distance_to(Vector2(float(sp.x), float(sp.y))) < 60.0:
+			var d := Vector2(player.x, player.y).distance_to(Vector2(float(sp.x), float(sp.y)))
+			var kind := str(sp.k)
+			if d > 94.0:
+				armed[kind] = true
+			if d < 60.0 and near < 0:
+				near = i
+			if d < 58.0 and hit < 0 and bool(armed.get(kind, true)):
 				hit = i
-		if hit != near_spot:
-			near_spot = hit
-			if hit >= 0:
-				active_spot = hit
-				Sfx.play("ui", 1.0, 0.7)
+		near_spot = near
+		if hit >= 0:
+			armed[str(room.hub.spots[hit].k)] = false
+			active_spot = hit
+			Sfx.play("ui", 1.0, 0.7)
 		# The north gate.
 		var ex: float = float(room.hub.exit.x)
 		var ey: float = float(room.hub.exit.y)
-		if Vector2(player.x, player.y).distance_to(Vector2(ex, ey)) < 46.0:
+		if Vector2(player.x, player.y).distance_to(Vector2(ex, ey)) < 58.0:
 			if ready():
 				if gate_cd <= 0.0:
 					gate_cd = 2.5

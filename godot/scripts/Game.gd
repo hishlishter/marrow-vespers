@@ -7,6 +7,9 @@ extends RefCounted
 const VIEW_W := 640.0
 const VIEW_H := 360.0
 const HURT_INV := 1.1
+## Doors sit on the room edge while collision keeps the monk 29–45 px inside,
+## so the trigger band must reach the nearest reachable position.
+const DOOR_TRIGGER_RADIUS := 48.0
 
 var main = null
 var rng: Iso.Rng = Iso.Rng.new(1)
@@ -61,6 +64,10 @@ var cam_target := Vector2.ZERO
 var shake_t := 0.0
 var shake_amp := 0.0
 var dawn := 0.0
+var wash_col := Color(0.0, 0.0, 0.0)
+var wash_a := 0.0
+## Shutter-of-tiles fade drawn by the post pass after a room is entered.
+var fade := 0.0
 var cine := ""
 var boss: Enemy = null
 var room_t := 0.0
@@ -215,7 +222,7 @@ func load_room(p_node: Dictionary, from_dir: String) -> void:
 	var pos := Vector2(room.w * 0.5, room.h - 96.0)
 	if from_dir != "":
 		var od: String = Dungeon.OPPOSITE[from_dir]
-		pos = room.inward_point_of(od, 52.0)
+		pos = room.inward_point_of(od, 54.0)
 		if not room.point_free(pos.x, pos.y, Player.R + 3.0):
 			pos = room.free_spot(rr, pos.x, pos.y, 16.0, 0.0, 90, pos.x, pos.y, 76.0)
 		pos = room.resolve(pos, Player.R)
@@ -264,6 +271,7 @@ func load_room(p_node: Dictionary, from_dir: String) -> void:
 	if room.kind == "relic" and not bool(node.get("relic_used", false)):
 		node["relic_used"] = true
 		pending_relic = roll_relics(3)
+	fade = 1.0
 	snap_cam()
 
 
@@ -314,6 +322,8 @@ func hour_advance() -> void:
 func update(dt: float) -> void:
 	time += dt
 	shake_t = maxf(0.0, shake_t - dt)
+	wash_a = maxf(0.0, wash_a - dt * 1.5)
+	fade = maxf(0.0, fade - dt * 4.5)
 	# Toasts.
 	var ti := toasts.size() - 1
 	while ti >= 0:
@@ -416,7 +426,7 @@ func update_room(dt: float) -> void:
 		if _dist(player.x, player.y, float(q.x), float(q.y)) < float(q.r):
 			add_rot(9.0 * dt)
 	# Chapel altar: walk up to it to open the panel.
-	if room.kind == "chapel" and not room.altar.is_empty():
+	if room.kind == "chapel" and not room.altar.is_empty() and not bool(room.altar.get("used", false)):
 		var ad := _dist(player.x, player.y, float(room.altar.x), float(room.altar.y))
 		if ad < 56.0 and bool(room.altar.get("armed", true)):
 			room.altar["armed"] = false
@@ -431,7 +441,7 @@ func update_room(dt: float) -> void:
 			return
 	# Doors.
 	if not locked:
-		var d: Dictionary = room.touched_door(Vector2(player.x, player.y), 30.0)
+		var d: Dictionary = room.touched_door(Vector2(player.x, player.y), DOOR_TRIGGER_RADIUS)
 		if not d.is_empty():
 			var target := int(d.to)
 			var from_dir := str(d.dir)
@@ -561,6 +571,7 @@ func _claim() -> void:
 	rot_marks.r35 = true
 	Sfx.play("claim", 0.9, 1.0)
 	shake(10.0)
+	flash_screen(Color("#7da057"), 0.5)
 	add_fx({"kind": "ring", "x": player.x, "y": player.y, "z": 14.0, "dur": 0.7, "r": 16.0, "r1": 160.0, "color": Color(0.72, 0.9, 0.4)})
 	add_fx({"kind": "shock", "x": player.x, "y": player.y, "z": 4.0, "dur": 0.5, "r": 20.0, "r1": 150.0, "color": Color(0.72, 0.9, 0.4)})
 	add_fx({"kind": "burst", "x": player.x, "y": player.y, "z": 22.0, "dur": 0.6, "r": 60.0, "color": Color(0.72, 0.9, 0.4), "n": 26})
@@ -688,6 +699,9 @@ func relic_cost(id: String) -> int:
 
 
 func choose_relic(id: String) -> void:
+	if id == "":
+		skip_relic()
+		return
 	if not pending_relic.has(id):
 		return
 	pending_relic = []
@@ -713,6 +727,8 @@ func skip_relic() -> void:
 func chapel_action(kind: String) -> void:
 	var ax := float(room.altar.get("x", room.w * 0.5))
 	var ay := float(room.altar.get("y", room.h * 0.5))
+	if kind != "" and not room.altar.is_empty():
+		room.altar["used"] = true
 	match kind:
 		"confess":
 			add_rot(-60.0)
@@ -810,6 +826,13 @@ func shake(amount: float) -> void:
 	shake_t = maxf(shake_t, 0.28)
 
 
+## Full-screen flash washed over the room by the post pass. With screen shake
+## disabled the wash is softened, exactly as in the web build.
+func flash_screen(col: Color, amount: float) -> void:
+	wash_col = col
+	wash_a = amount if Save.shake else amount * 0.4
+
+
 # --------------------------------------------------------------- player blows
 
 func melee_arc(pl: Player, a: float, half: float, reach: float, dmg: float, mst: Dictionary, opts: Dictionary) -> int:
@@ -851,7 +874,6 @@ func melee_circle(pl: Player, radius: float, dmg: float, mst: Dictionary, opts: 
 			toll(e)
 	light_candles_in(pl.x, pl.y, radius + 16.0)
 	break_props_in(pl.x, pl.y, radius, 1)
-	add_fx({"kind": "shock", "x": pl.x, "y": pl.y, "z": 6.0, "dur": 0.22, "r": 14.0, "r1": radius, "color": Color(0.95, 0.8, 0.6)})
 	return hits
 
 
@@ -1130,6 +1152,7 @@ func _boss_zero(e: Enemy) -> void:
 		snuff_all_candles()
 		Sfx.play("roar", 0.7, 1.0)
 		shake(11.0)
+		flash_screen(Color("#ffd0a0"), 0.5)
 		add_fx({"kind": "ring", "x": e.x, "y": e.y, "z": 30.0, "dur": 1.0, "r": 20.0, "r1": 240.0, "color": Color(0.9, 0.15, 0.12)})
 		add_fx({"kind": "burst", "x": e.x, "y": e.y, "z": 60.0, "dur": 1.2, "r": 90.0, "color": Color(0.95, 0.3, 0.25), "n": 30})
 	else:
@@ -1147,6 +1170,7 @@ func _boss_zero(e: Enemy) -> void:
 		e.bdata.clear()
 		Sfx.play("roar", 0.55, 1.0)
 		shake(13.0)
+		flash_screen(Color("#fff2b8"), 0.8)
 		add_fx({"kind": "ring", "x": e.x, "y": e.y, "z": 40.0, "dur": 1.2, "r": 20.0, "r1": 300.0, "color": Color(1.0, 0.85, 0.55)})
 
 
@@ -1187,6 +1211,7 @@ func hurt_player(dmg: float, fx_x: float = NAN, fy: float = NAN) -> bool:
 	hurt_this_room = true
 	add_rot(7.0 * float(mods.rotFromKills))
 	shake(6.0)
+	flash_screen(Color("#b3261f"), 0.34)
 	Sfx.play("hurt", 1.0, 0.95)
 	add_fx({"kind": "burst", "x": player.x, "y": player.y, "z": 22.0, "dur": 0.45, "r": 32.0, "color": Color(0.92, 0.24, 0.18), "n": 11})
 	add_fx({"kind": "ring", "x": player.x, "y": player.y, "z": 22.0, "dur": 0.32, "r": 8.0, "r1": 42.0, "color": Color(0.95, 0.3, 0.22)})
@@ -1221,8 +1246,12 @@ func _record(won: bool) -> void:
 
 
 func _hour_label() -> String:
+	# The label written into the score table: "Nocturns" or "Night II, Vespers".
 	var nm := Loc.s(Content.HOURS[clampi(hour, 0, 4)].name)
-	return "%s · %s" % [Content.NUMERALS[clampi(hour, 0, 4)], nm]
+	if loop > 0:
+		var n := str(Content.NUMERALS[loop]) if loop < Content.NUMERALS.size() else str(loop + 1)
+		return "%s, %s" % [Loc.fmt_t("nightLabel", {"n": n}), nm]
+	return nm
 
 
 func finish_run(won: bool) -> void:
@@ -1230,6 +1259,19 @@ func finish_run(won: bool) -> void:
 		return
 	_record(won)
 	pending_won = true
+
+
+## After Lauds: the same night again, harder, keeping the vessel's relics and score.
+func descend() -> void:
+	if not pending_won:
+		return
+	pending_won = false
+	Save.drop_score(score)
+	loop += 1
+	dawn = 0.0
+	player.hp = minf(float(player.max_hp), player.hp + 3.0)
+	player.rot = minf(player.rot, 30.0)
+	go_hour(0)
 
 
 # ------------------------------------------------------------------ props
@@ -1570,6 +1612,3 @@ func bar_foe() -> Enemy:
 		if e.warden and not e.is_boss and not e.dead and e.spawn <= 0.0:
 			return e
 	return null
-
-
-

@@ -7,6 +7,11 @@ extends Node2D
 const VIEW := Vector2(640.0, 360.0)
 const RISE := 6.0
 const TREAD := 10.0
+const DOOR_HINTS := {"relic": "rosary_s", "chapel": "marrow_s", "warden": "clapper_s", "boss": "mitre"}
+const BEYOND_COL := {
+	"relic": Color(1.0, 0.74, 0.30), "chapel": Color(0.8, 0.88, 1.0),
+	"warden": Color(1.0, 0.20, 0.14), "boss": Color(1.0, 0.20, 0.14),
+}
 
 var main = null
 var scene_kind := "title"
@@ -15,6 +20,7 @@ var _canvas: Node2D
 var _lights: Node2D
 var _floor_room: RoomData = null
 var _tiles: Array = []
+var _motes: Array = []
 
 
 func setup(main_ref) -> void:
@@ -32,6 +38,12 @@ func setup(main_ref) -> void:
 	_lights.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_lights.draw.connect(_draw_lights)
 	add_child(_lights)
+	var mr := Iso.Rng.new(0x5EED)
+	for i in 46:
+		_motes.append({
+			"x": mr.next(), "y": mr.next(), "z": mr.range_f(0.0, 96.0),
+			"s": mr.range_f(3.0, 9.0), "p": mr.range_f(0.0, 9.0),
+		})
 
 
 func refresh() -> void:
@@ -254,6 +266,9 @@ func _draw_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: 
 		py += 74.0
 
 	# Wall caps: a lit parapet strip.
+	_draw_panes(ci, room, amb, th, t)
+
+	# Wall caps: a lit parapet strip.
 	var cap_top := Color(0.30, 0.25, 0.27).lerp(amb, 0.4)
 	var thick := 16.0
 	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0, wall), _p(w, 0.0, wall), _p(w, -thick, wall), _p(0.0, -thick, wall)]), cap_top)
@@ -275,6 +290,98 @@ func _draw_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: 
 	# Doorways.
 	for d in room.doors:
 		_draw_door(ci, room, d, wall, th, t, is_hub)
+
+
+func _pane_pt(face: String, along: float, z: float) -> Vector2:
+	if face == "n":
+		return _p(along, 0.0, z)
+	return _p(0.0, along, z)
+
+
+func _pane_poly(face: String, c: float, half: float, z0: float, z1: float, pointed: bool) -> PackedVector2Array:
+	if pointed:
+		var sh := minf(15.0, (z1 - z0) * 0.28)
+		return PackedVector2Array([
+			_pane_pt(face, c - half, z0), _pane_pt(face, c + half, z0),
+			_pane_pt(face, c + half, z1 - sh), _pane_pt(face, c, z1),
+			_pane_pt(face, c - half, z1 - sh),
+		])
+	return PackedVector2Array([
+		_pane_pt(face, c - half, z0), _pane_pt(face, c + half, z0),
+		_pane_pt(face, c + half, z1), _pane_pt(face, c - half, z1),
+	])
+
+
+## Stained glass bathes the wall in the hour's moon colour; wooden cells and
+## gold-edged banners alternate with it in the later hours.
+func _draw_panes(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
+	if room.panes.is_empty():
+		return
+	var moon: Color = th.get("moon", Color(0.4, 0.5, 0.86))
+	var frame := Color(0.25, 0.21, 0.24).lerp(amb, 0.3)
+	for pane in room.panes:
+		var face := str(pane.get("face", "n"))
+		var c := float(pane.c)
+		var z := float(pane.z)
+		var hi := float(pane.high)
+		var half := float(pane.half)
+		var kind := str(pane.get("kind", "glass"))
+		if kind == "glass":
+			var outer := _pane_poly(face, c, half + 5.0, z - 5.0, z + hi + 5.0, true)
+			ci.draw_colored_polygon(outer, frame)
+			var inner := _pane_poly(face, c, half, z, z + hi, true)
+			var pulse := 0.5 + 0.5 * sin(t * 1.1 + float(pane.get("seed", 0)) * 1.7)
+			var glass := Color(moon.r * 0.5 + 0.08 * pulse, moon.g * 0.5 + 0.075 * pulse, moon.b * 0.5 + 0.07 * pulse, 0.96)
+			ci.draw_colored_polygon(inner, glass)
+			# A brighter centre panel, leaded mullions and diagonal lattice.
+			var lead := Color(0.065, 0.05, 0.065, 0.78)
+			ci.draw_line(_pane_pt(face, c, z + 2.0), _pane_pt(face, c, z + hi - 9.0), lead, 1.8, true)
+			for k in [0.3, 0.58, 0.8]:
+				var lz := z + hi * float(k)
+				ci.draw_line(_pane_pt(face, c - half, lz), _pane_pt(face, c + half, lz), Color(lead.r, lead.g, lead.b, 0.62), 1.2, true)
+			for side in [-1.0, 1.0]:
+				for k in 2:
+					var za := z + 4.0 + k * 15.0 - (0.0 if side < 0.0 else 5.0)
+					ci.draw_line(
+						_pane_pt(face, c + side * half, za),
+						_pane_pt(face, c + side * 1.5, za + 13.0),
+						Color(lead.r, lead.g, lead.b, 0.45), 1.0, true
+					)
+			# Warm inner glow so the glass reads as lit from behind.
+			var mid := _pane_pt(face, c, z + hi * 0.48)
+			ci.draw_texture_rect(Style.glow_tex(), Rect2(mid.x - half * 1.5, mid.y - hi * 0.4, half * 3.0, hi * 0.8), false, Color(moon.r, moon.g, moon.b, 0.18 + 0.06 * pulse))
+		elif kind == "banner":
+			var border := _pane_poly(face, c, half + 2.0, z - 3.0, z + hi + 2.0, false)
+			ci.draw_colored_polygon(border, Color(0.11, 0.075, 0.08, 0.95))
+			var cloth := PackedVector2Array([
+				_pane_pt(face, c - half, z), _pane_pt(face, c + half, z),
+				_pane_pt(face, c + half, z + hi - 9.0), _pane_pt(face, c, z + hi),
+				_pane_pt(face, c - half, z + hi - 9.0),
+			])
+			ci.draw_colored_polygon(cloth, Color("#55131d"))
+			# Folds, gold edge and the chapter cross.
+			for side in [-1.0, 1.0]:
+				ci.draw_line(_pane_pt(face, c + side * (half - 2.0), z + 1.0), _pane_pt(face, c + side * (half - 2.0), z + hi - 11.0), Style.GOLD, 1.4, true)
+				ci.draw_line(_pane_pt(face, c + side * half * 0.45, z + 4.0), _pane_pt(face, c + side * half * 0.45, z + hi - 13.0), Color(0.15, 0.04, 0.06, 0.45), 1.2, true)
+			ci.draw_line(_pane_pt(face, c, z + 12.0), _pane_pt(face, c, z + 43.0), Style.GOLD, 2.4, true)
+			ci.draw_line(_pane_pt(face, c - 6.0, z + 21.0), _pane_pt(face, c + 6.0, z + 21.0), Style.GOLD, 2.4, true)
+		elif kind == "cell":
+			var cell_frame := _pane_poly(face, c, half + 3.0, z - 2.0, z + hi + 2.0, true)
+			ci.draw_colored_polygon(cell_frame, frame.darkened(0.12))
+			var wood := _pane_poly(face, c, half, z, z + hi, true)
+			ci.draw_colored_polygon(wood, Color(0.17, 0.12, 0.105))
+			var cy := z + 6.0
+			while cy < z + hi - 5.0:
+				ci.draw_line(_pane_pt(face, c - half, cy), _pane_pt(face, c + half, cy), Color(0.045, 0.03, 0.035, 0.62), 1.0, true)
+				cy += 6.5
+			ci.draw_line(_pane_pt(face, c, z + 2.0), _pane_pt(face, c, z + hi - 3.0), Color(0.045, 0.03, 0.035, 0.72), 1.4, true)
+			# The narrow viewing slit; sometimes two pale eyes look back.
+			var slit := _pane_poly(face, c, 6.5, z + 40.0, z + 47.0, false)
+			ci.draw_colored_polygon(slit, Color(0.022, 0.016, 0.022, 0.97))
+			if int(pane.get("seed", 0)) % 2 == 0:
+				for side in [-1.0, 1.0]:
+					var ep := _pane_pt(face, c + side * 2.6, z + 43.7)
+					ci.draw_rect(Rect2(ep.x - 1.0, ep.y - 1.0, 2.0, 2.0), Color(0.70, 0.78, 0.58, 0.85), true)
 
 
 func _draw_window(ci: CanvasItem, room: RoomData, wall: float, t: float, th: Dictionary) -> void:
@@ -439,9 +546,9 @@ func _draw_canvas() -> void:
 	for it in items:
 		match str(it.k):
 			"prop":
-				_draw_prop(ci, it.d, t)
+				_draw_prop(ci, it.d, t, _occluder_alpha(pl, it.d, false))
 			"candle":
-				_draw_candle(ci, it.d, t)
+				_draw_candle(ci, it.d, t, _occluder_alpha(pl, it.d, true))
 			"spot":
 				_draw_spot_icon(ci, hub, it.d, t)
 			"drop":
@@ -455,13 +562,35 @@ func _draw_canvas() -> void:
 	if hub != null:
 		_draw_hub_exit(ci, room, hub, t)
 	if game != null:
+		_draw_door_hints(ci, game, t)
+		_draw_motes(ci, room, t)
+		_draw_shafts(ci, room, game, t)
 		_draw_air_fx(ci, game)
 		_draw_foe_bars(ci, game)
 
 
 # ------------------------------------------------------------------- the cast
 
-func _draw_prop(ci: CanvasItem, p: Dictionary, t: float) -> void:
+func _occluder_alpha(pl: Player, d: Dictionary, candle: bool) -> float:
+	# Tall stone and candle stands standing between the camera and the monk
+	# thin out, the same way the web renderer veils them.
+	var ox := float(d.get("x", 0.0))
+	var oy := float(d.get("y", 0.0))
+	if pl.x + pl.y >= ox + oy:
+		return 1.0
+	var dx := Iso.iso_x(pl.x, pl.y) - Iso.iso_x(ox, oy)
+	var dy := Iso.iso_y(pl.x, pl.y) - Iso.iso_y(ox, oy)
+	if candle:
+		return 0.5 if absf(dx) < 20.0 and dy < 0.0 and dy > -62.0 else 1.0
+	var spr := str(d.get("spr", "pillar"))
+	if spr != "pillar" and spr != "statue":
+		return 1.0
+	var inf := Atlas.info(spr)
+	var h: float = float(inf.get("h", 80.0)) if not inf.is_empty() else 80.0
+	return 0.46 if absf(dx) < 27.0 and dy > -h - 6.0 else 1.0
+
+
+func _draw_prop(ci: CanvasItem, p: Dictionary, t: float, alpha: float = 1.0) -> void:
 	var spr := str(p.get("spr", "pillar"))
 	var x := float(p.x)
 	var y := float(p.y)
@@ -476,28 +605,29 @@ func _draw_prop(ci: CanvasItem, p: Dictionary, t: float) -> void:
 	if sh > 0.0:
 		base += Vector2(sin(t * 85.0 + x) * sh * 16.0, 0.0)
 	var can_flip: bool = spr == "urn" or spr == "heap" or spr == "statue"
-	Style.draw_atlas(ci, spr, base, bool(p.get("flip", false)) and can_flip)
+	Style.draw_atlas(ci, spr, base, bool(p.get("flip", false)) and can_flip, Color(1, 1, 1, alpha))
 
 
-func _draw_candle(ci: CanvasItem, c: Dictionary, t: float) -> void:
+func _draw_candle(ci: CanvasItem, c: Dictionary, t: float, alpha: float = 1.0) -> void:
 	var foot := _p(float(c.x), float(c.y))
 	var sd := float(c.get("seed", 0.0))
 	var lit := bool(c.lit)
 	var flick := _flick(c, t)
-	_soft(ci, foot, 11.0, 5.0, Color(0, 0, 0, 0.5))
+	_soft(ci, foot, 11.0, 5.0, Color(0, 0, 0, 0.5 * alpha))
 	# Iron stand.
-	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.12, 0.1, 0.12), 3.0)
-	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.4, 0.34, 0.33, 0.55), 1.0)
-	ci.draw_line(foot + Vector2(-5, -1), foot + Vector2(5, -1), Color(0.12, 0.1, 0.12), 2.0)
+	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.12, 0.1, 0.12, alpha), 3.0)
+	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.4, 0.34, 0.33, 0.55 * alpha), 1.0)
+	ci.draw_line(foot + Vector2(-5, -1), foot + Vector2(5, -1), Color(0.12, 0.1, 0.12, alpha), 2.0)
 	var pan := foot + Vector2(0, -23)
-	ci.draw_colored_polygon(PackedVector2Array([pan + Vector2(-8, 0), pan + Vector2(8, 0), pan + Vector2(5, 3), pan + Vector2(-5, 3)]), Color(0.2, 0.16, 0.19))
+	ci.draw_colored_polygon(PackedVector2Array([pan + Vector2(-8, 0), pan + Vector2(8, 0), pan + Vector2(5, 3), pan + Vector2(-5, 3)]), Color(0.2, 0.16, 0.19, alpha))
 	# Wax column.
 	var wcol := Color(0.86, 0.8, 0.68) if lit else Color(0.48, 0.45, 0.43)
+	wcol.a = alpha
 	ci.draw_rect(Rect2(pan.x - 2.5, pan.y - 9.0, 5.0, 9.0), wcol, true)
-	ci.draw_rect(Rect2(pan.x - 2.5, pan.y - 9.0, 1.5, 9.0), Color(1, 1, 1, 0.25), true)
+	ci.draw_rect(Rect2(pan.x - 2.5, pan.y - 9.0, 1.5, 9.0), Color(1, 1, 1, 0.25 * alpha), true)
 	if lit:
 		var spr := "flame%d" % (int(t * 9.0 + sd) % 3)
-		Style.sprite(ci, spr, pan + Vector2(0, -8.0), false, Color(1, 1, 1, 1), 1.0 + (flick - 0.86) * 0.7)
+		Style.sprite(ci, spr, pan + Vector2(0, -8.0), false, Color(1, 1, 1, alpha), 1.0 + (flick - 0.86) * 0.7)
 
 
 func _spot_icon(hub, sp: Dictionary) -> String:
@@ -609,33 +739,118 @@ func _draw_foe(ci: CanvasItem, e: Enemy, t: float) -> void:
 	Style.draw_atlas(ci, spr, pos, e.flip, mod, flash)
 
 
-func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
-	if pl.dead and pl.dead_t > 0.5:
-		return
-	var foot := _p(pl.x, pl.y)
-	var look_i: int = clampi(pl.look, 0, Player.LOOKS.size() - 1)
-	var spr := str(Player.LOOKS[look_i][0])
-	var flipv := bool(pl.flip)
-	var hover: float = float(pl.z) + float(pl.bob)
-	var pos := _p(pl.x, pl.y, hover)
-	if pl.dead:
-		pos += Vector2(0.0, float(pl.dead_t) * 18.0)
-	_soft(ci, foot + Vector2(0, 2), 15.0, 6.0, Color(0, 0, 0, 0.55))
-	# Dash afterimages.
-	for gh in pl.ghosts:
-		var gp := _p(float(gh.x), float(gh.y), 0.0)
-		var gl: int = clampi(int(gh.look), 0, Player.LOOKS.size() - 1)
-		Style.draw_atlas(ci, str(Player.LOOKS[gl][0]), gp, bool(gh.flip), Color(0.72, 0.74, 0.98, 0.34 * (1.0 - float(gh.t) / 0.26)))
-	var mod := Color(1, 1, 1, 1)
-	if pl.inv > 0.0 and not pl.dead and int(t * 24.0) % 2 == 0:
-		mod = Color(1, 1, 1, 0.55)
-	if pl.dead:
-		mod = Color(0.78, 0.72, 0.75, clampf(1.0 - (float(pl.dead_t) - 0.2) / 0.3, 0.0, 1.0))
-	var flash := 0.0
-	if pl.flash > 0.0:
-		flash = 0.6 * clampf(pl.flash / 0.3, 0.0, 1.0)
+func _player_pose(pl: Player, t: float) -> Dictionary:
+	# Mirrors player.ts pose(): a bobbing two-step stride, a lean into the
+	# direction of travel, robe ripple and alternating lifted feet.
+	var walking := pl.moving > 0.08 and pl.dash_t <= 0.0
+	var step := sin(pl.walk * PI)
+	var dir := cos(float(pl.look) * PI * 0.25)
+	var tilt := step * 1.4 + dir * 1.8 if walking else 0.0
+	if pl.dash_t > 0.0:
+		tilt = (pl.dash_dx - pl.dash_dy) * 5.0
+	elif pl.act == "wind":
+		tilt = -cos(Iso.seen(pl.face)) * 3.0
+	elif pl.act == "recover" and pl.slam_t >= 0.0 and pl.slam_t < 0.12:
+		tilt = cos(Iso.seen(pl.slam_aim)) * 6.0
+	elif pl.act == "sweep" or pl.act == "whirl":
+		tilt = ((pl.cx - pl.x) - (pl.cy - pl.y)) / float(Content.REACH) * 2.2
+	return {
+		"tilt": tilt,
+		"wave": int(floor(pl.walk * 2.0 if walking else t * 2.4)) & 3,
+		"amp": 2 if walking or pl.dash_t > 0.0 else 1,
+		"step": step * 3.4 if walking else 0.0,
+		"bob": roundf(absf(step) * 2.2) if walking else (1.0 if sin(t * 2.4) > 0.4 else 0.0),
+	}
 
-	# Which weapons are in hand.
+
+## Weapon turn and offset in screen pixels, and whether it is held in front
+## of the body. The wind-up, release and recovery match player.ts hammerPose().
+func _hammer_pose(pl: Player, t: float) -> Dictionary:
+	var target := Iso.seen(pl.face)
+	if pl.act == "wind" or (pl.act == "recover" and pl.slam_t >= 0.0):
+		var side := -1.0 if cos(target) < -0.05 else 1.0
+		var back := target - side * 2.55
+		var down := target + side * 0.12
+		var a := down
+		if pl.act == "wind":
+			a = lerpf(target - side * 1.6, back, Iso.ease_out(clampf(pl.act_t / 0.13, 0.0, 1.0)))
+			if pl.charge >= 1.0:
+				a += sin(t * 50.0) * 0.04
+		elif pl.slam_t < 0.07:
+			a = lerpf(back, down, clampf(pl.slam_t / 0.07, 0.0, 1.0))
+		else:
+			a = down - side * maxf(0.0, pl.act_t - 0.12) * 5.0
+		var away := sin(target) < -0.2
+		return {
+			"a": a + PI * 0.5, "dx": cos(target) * 7.0, "dy": -21.0,
+			"front": (sin(target) < 0.3) if pl.act == "wind" else (not away),
+		}
+	match pl.look:
+		6, 7:
+			return {"a": 0.74, "dx": -7.0, "dy": -11.0, "front": true}
+		5:
+			return {"a": -0.74, "dx": 7.0, "dy": -11.0, "front": true}
+		2:
+			return {"a": 0.62, "dx": -3.0, "dy": -18.0, "front": false}
+		3, 4:
+			return {"a": 0.6, "dx": 3.0, "dy": -17.0, "front": false}
+	return {"a": -0.6, "dx": -3.0, "dy": -17.0, "front": false}
+
+
+## While steel sweeps, the weapon sprite leans into the cut.
+func _swing_pose(pl: Player, h: Dictionary) -> Dictionary:
+	var sx := Iso.iso_x(pl.cx, pl.cy) - Iso.iso_x(pl.x, pl.y)
+	var sy := Iso.iso_y(pl.cx, pl.cy, pl.cz) - Iso.iso_y(pl.x, pl.y, pl.z)
+	return {
+		"a": pl.ca + PI * 0.5,
+		"dx": roundf(float(h.dx) * 0.25 + sx * 0.42),
+		"dy": roundf(float(h.dy) * 0.25 + sy * 0.36),
+		"front": true if sy > -8.0 else bool(h.front),
+	}
+
+
+## The censer chain: a sagging line of alternating links from hand to head.
+func _draw_chain(ci: CanvasItem, pl: Player) -> void:
+	var hs := _p(pl.x, pl.y, pl.z) + pl.hand
+	var end := _p(pl.cx, pl.cy, pl.cz) - Vector2(cos(pl.ca), sin(pl.ca)) * 11.0
+	var d := hs.distance_to(end)
+	var n := maxi(2, int(round(d / 4.0)))
+	var sag := maxf(0.0, 14.0 - d) * 0.4
+	for i in n + 1:
+		var k := float(i) / float(n)
+		var bp := hs.lerp(end, k) + Vector2(0.0, sin(k * PI) * sag)
+		ci.draw_rect(Rect2(bp.x - 2.0, bp.y - 2.0, 3.0, 3.0), Color("#17110f"), true)
+		var link := Color("#6d5b47") if i % 2 == 0 else Color("#c4ad86")
+		ci.draw_rect(Rect2(bp.x - 1.0, bp.y - 1.0, 2.0, 2.0), link, true)
+
+
+## The ribbon of light left behind by the weapon head, oldest pixels first.
+func _draw_weapon_trail(ci: CanvasItem, pl: Player, mkind: String) -> void:
+	if pl.trail.size() < 2:
+		return
+	var trail_ramp := [Color("#fff2b8"), Color("#ff9f3d"), Color("#d84a1b"), Color("#7b2010")]
+	var sick_ramp := [Color("#e2f09a"), Color("#9ac05c"), Color("#7da057"), Color("#3c5c47")]
+	var steel_ramp := [Color("#f4f8ff"), Color("#c8d8ea"), Color("#8a9cb8"), Color("#44506a")]
+	var golden_ramp := [Color("#fff2b8"), Color("#ffd08a"), Color("#dca645"), Color("#8a6a2a")]
+	var ramp: Array = golden_ramp
+	if mkind == "censer":
+		ramp = sick_ramp if pl.rot >= float(Content.ROT_TAINT) else trail_ramp
+	elif mkind == "hatchet":
+		ramp = steel_ramp
+	var wide := 5.0 if mkind == "maul" else (4.0 if mkind == "censer" else 3.0)
+	for i in range(1, pl.trail.size()):
+		var a: Dictionary = pl.trail[i - 1]
+		var b: Dictionary = pl.trail[i]
+		var k := 1.0 - float(b.t) / 0.15
+		if k <= 0.0:
+			continue
+		var idx := 0 if k > 0.75 else (1 if k > 0.5 else (2 if k > 0.25 else 3))
+		var col: Color = ramp[idx]
+		ci.draw_line(Vector2(float(a.x), float(a.y)), Vector2(float(b.x), float(b.y)), Color(col.r, col.g, col.b, 0.35 + k * 0.65), maxf(0.6, k * wide), true)
+
+
+func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
+	var foot3 := _p(pl.x, pl.y, pl.z)
 	var melee_id := "flail"
 	var ranged_id := "xbow"
 	if game != null:
@@ -647,83 +862,96 @@ func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
 		if str(hub.sel_ranged) != "":
 			ranged_id = str(hub.sel_ranged)
 	var mst: Dictionary = WeaponData.melee(melee_id)
-	var hand_pt := pos + pl.hand
-	var wa: float = pl.weapon_angle()
-	var sa: float = Iso.seen(wa)
-	var up_look: bool = pl.look == 6 or pl.look == 7 or pl.look == 5
+	var mkind := str(mst.kind)
+	var weapon_spr := ""
+	if mkind == "hatchet":
+		weapon_spr = "hatchet"
+	elif mkind == "maul":
+		weapon_spr = "maul"
+	elif mkind == "hammer":
+		weapon_spr = "hammer"
 
-	if not pl.dead and up_look:
-		_draw_melee_fx(ci, pl, mst, pos, sa, t)
-	Style.draw_atlas(ci, spr, pos, flipv, mod, flash)
 	if pl.dead:
+		if pl.dead_t >= 0.8:
+			return
+		var dk := clampf(pl.dead_t / 0.8, 0.0, 1.0)
+		_soft(ci, _p(pl.x, pl.y), 20.0, 8.0, Color(0.48, 0.29, 0.16, 0.7))
+		var pinf := Atlas.info("p_down")
+		var ph := float(pinf.get("h", 44.0)) if not pinf.is_empty() else 44.0
+		Style.draw_atlas(ci, "p_down", foot3, false, Color.WHITE, 0.0, ph * (1.0 - dk * 0.78))
+		Style.sprite(ci, weapon_spr if weapon_spr != "" else "censer", foot3 + Vector2(16.0 * dk, -16.0 + 12.0 * dk), false, Color.WHITE, 1.0, 0.6 + dk * 1.1)
 		return
-	if not up_look:
-		_draw_melee_fx(ci, pl, mst, pos, sa, t)
+
+	var pose := _player_pose(pl, t)
+	var bobf := float(pose.bob)
+	var look_i := clampi(pl.look, 0, Player.LOOKS.size() - 1)
+	var spr := str(Player.LOOKS[look_i][0])
+	var flipv := bool(pl.flip)
+	var mod := Color(1, 1, 1, 1)
+	var blink := pl.inv > 0.0 and pl.dash_t <= 0.0 and pl.flash <= 0.0 and int(t * 22.0) % 2 == 0
+	if blink:
+		mod.a = 0.5
+	var flash := 0.0
+	if pl.flash > 0.0:
+		flash = 0.6 * clampf(pl.flash / 0.3, 0.0, 1.0)
+	var hot := pl.charge >= 1.0 and pl.act == "wind" and int(t * 16.0) % 2 == 0
+	var swinging := pl.act == "sweep" or pl.act == "whirl" or pl.act == "hurl"
+
+	_soft(ci, _p(pl.x, pl.y), 15.0, 6.0, Color(0, 0, 0, 0.55))
+
+	# Steel hangs from the hand in eight directional poses and leans into a
+	# blow; hammer and maul are drawn behind or in front of the body by pose.
+	if weapon_spr != "":
+		var h := _hammer_pose(pl, t)
+		var wp: Dictionary = h
+		if swinging and pl.act != "hurl":
+			wp = _swing_pose(pl, h)
+		elif mkind == "maul":
+			wp = {"a": float(h.a) * 1.05, "dx": float(h.dx) * 1.2, "dy": float(h.dy) - 5.0, "front": h.front}
+		elif mkind == "hatchet":
+			wp = {"a": float(h.a) + 0.5, "dx": float(h.dx) + 2.0, "dy": float(h.dy) - 4.0, "front": h.front}
+		var wpivot := foot3 + Vector2(float(wp.dx), float(wp.dy) - bobf)
+		var wmod := Color(1, 1, 1, 1)
+		if mkind == "hammer":
+			wmod = Color(1.0, 0.7, 0.36, 1.0)
+		if hot:
+			wmod = Color(1.45, 1.32, 1.08, 1.0)
+		Style.sprite(ci, weapon_spr, wpivot, false, wmod, 1.0, float(wp.a))
+
+	# The ranged weapon rides on the back.
+	if ranged_id != "":
+		var rspr := str(WeaponData.sprite_for("ranged", WeaponData.ranged_kind(ranged_id)))
+		if rspr != "":
+			Style.sprite(ci, rspr, foot3 + Vector2(-2.0 if flipv else 2.0, -18.0 - bobf), flipv, Color(1, 1, 1, 0.9), 1.0, 0.0)
+
+	# The robed body with the web shader's lean, rippling hem and alternating feet.
+	Style.draw_atlas_posed(ci, spr, foot3 + Vector2(0.0, bobf), flipv, mod, flash, float(pose.tilt), int(pose.wave), int(pose.amp), float(pose.step))
+
+	if mkind == "censer":
+		_draw_chain(ci, pl)
+		Style.sprite(ci, "censer_s", _p(pl.cx, pl.cy, pl.cz) + Vector2(0.0, 11.0), false, Color.WHITE, 1.0, float(pl.ca) - PI * 0.5)
+
+	# Dash afterimages, oldest first.
+	for gh in pl.ghosts:
+		var gl := clampi(int(gh.look), 0, Player.LOOKS.size() - 1)
+		var gp := _p(float(gh.x), float(gh.y), float(gh.get("z", pl.z)))
+		Style.draw_atlas(ci, str(Player.LOOKS[gl][0]), gp, bool(gh.get("flip", Player.LOOKS[gl][1])), Color(0.82, 0.34, 0.12, 0.34 * (1.0 - float(gh.t) / 0.26)))
+
+	_draw_weapon_trail(ci, pl, mkind)
+
+	var gcol := Color(0.82, 0.88, 0.98)
+	if mkind == "censer":
+		gcol = Color(0.5, 0.68, 0.28) if pl.rot >= float(Content.ROT_TAINT) else Color(1.0, 0.58, 0.22)
+	elif mkind == "hammer" or mkind == "maul":
+		gcol = Color(1.0, 0.72, 0.36)
+	var gr := 30.0 if swinging else 16.0
+	_soft(ci, _p(pl.cx, pl.cy, pl.cz), gr, gr, Color(gcol.r, gcol.g, gcol.b, 0.5 if swinging else 0.26))
+
 	# Muzzle flash of a shot just fired.
 	if pl.kick_flash > 0.0:
-		var dir := Vector2(cos(sa), sin(sa) * 0.5).normalized()
-		_soft(ci, hand_pt + dir * 12.0, 16.0, 16.0, Color(1.0, 0.85, 0.5, 0.6 * clampf(pl.kick_flash / 0.08, 0.0, 1.0)))
-	# Rite ring while it charges.
-	if pl.act == "rite":
-		pass
+		var hdir := Vector2(cos(Iso.seen(pl.face)), sin(Iso.seen(pl.face)) * 0.5).normalized()
+		_soft(ci, foot3 + pl.hand + hdir * 12.0, 16.0, 16.0, Color(1.0, 0.85, 0.5, 0.6 * clampf(pl.kick_flash / 0.08, 0.0, 1.0)))
 
-
-func _draw_melee_fx(ci: CanvasItem, pl: Player, mst: Dictionary, pos: Vector2, sa: float, t: float) -> void:
-	var hand_pt := pos + pl.hand
-	var dir := Vector2(cos(sa), sin(sa) * 0.5 + 0.001).normalized()
-	var kind := str(mst.kind)
-	var reach: float = float(Content.REACH) * float(mst.reach)
-	# Sweep / whirl arc.
-	if pl.act == "sweep" or (pl.act == "whirl" and pl.act_t < 0.5):
-		var a0: float = float(pl.atk_angle)
-		if pl.act == "sweep":
-			var dur: float = pl._sweep_dur(mst)
-			var k: float = clampf(float(pl.act_t) / maxf(0.01, dur), 0.0, 1.0)
-			var from_a: float = a0 - 2.0
-			var to_a: float = a0 + lerpf(-2.0, 2.0, Iso.ease_out(k))
-			_draw_arc_trail(ci, pl.x, pl.y, reach + 4.0, from_a, to_a, 22.0, Color(1.0, 0.78, 0.45, 0.75 * (1.0 - k * 0.6)))
-		else:
-			var k2: float = clampf(fmod(float(pl.act_t), 0.27) / 0.27, 0.0, 1.0)
-			var wa: float = a0 + float(pl.act_t) * 26.0
-			_draw_arc_trail(ci, pl.x, pl.y, reach * 0.98, wa - 1.9, wa, 22.0, Color(1.0, 0.76, 0.42, 0.55 * (1.0 - k2 * 0.5)))
-	# Slam target ring while winding a hammer / maul blow.
-	if pl.act == "wind":
-		var full: bool = pl.charge >= 0.999
-		var sr: float = (70.0 if full else 48.0) * float(pl.cur_mst.get("slam", 1.0)) * float(mst.reach)
-		var pt := Vector2(pl.x + cos(pl.face) * 50.0 * float(mst.reach), pl.y + sin(pl.face) * 50.0 * float(mst.reach))
-		var c := _p(pt.x, pt.y, 2.0)
-		var ck: float = clampf(float(pl.charge), 0.0, 1.0)
-		var col := Color(1.0, 0.82, 0.45) if full else Color(1.0, 0.6, 0.36)
-		ci.draw_colored_polygon(_ellipse_pts(c, sr, sr * 0.5, 26), Color(col.r, col.g, col.b, 0.08 + 0.14 * ck))
-		_ring(ci, c, sr, sr * 0.5, Color(col.r, col.g, col.b, 0.45 + 0.4 * ck), 2.0, 26)
-		_ring(ci, c, sr * ck, sr * 0.5 * ck, Color(col.r, col.g, col.b, 0.75), 1.5, 22)
-	# The weapon itself.
-	match kind:
-		"censer":
-			var chain_len := 19.0
-			if pl.act == "whirl":
-				chain_len = 30.0
-			elif pl.act == "hurl":
-				var tip2 := Vector2(pl.x + cos(float(pl.hurl_dir)) * float(pl.hurl_len), pl.y + sin(float(pl.hurl_dir)) * float(pl.hurl_len))
-				var tp := _p(tip2.x, tip2.y, 20.0)
-				ci.draw_line(hand_pt, tp, Color(0.24, 0.2, 0.2), 2.0)
-				for i in 5:
-					var bp: Vector2 = hand_pt.lerp(tp, (float(i) + 0.5) / 5.0) + Vector2(0, sin(float(i) * 1.7 + t * 20.0) * 1.5)
-					ci.draw_rect(Rect2(bp.x - 1.0, bp.y - 1.0, 2.0, 2.0), Color(0.7, 0.64, 0.55), true)
-				Style.sprite(ci, "censer_s", tp, false, Color(1, 1, 1), 1.7, float(pl.hurl_dir) + t * 9.0)
-				return
-			var tip := hand_pt + dir * chain_len
-			ci.draw_line(hand_pt, tip, Color(0.24, 0.2, 0.2), 2.0)
-			for i in 4:
-				var bp2: Vector2 = hand_pt.lerp(tip, (float(i) + 0.5) / 4.0)
-				ci.draw_rect(Rect2(bp2.x - 1.0, bp2.y - 1.0, 2.0, 2.0), Color(0.68, 0.62, 0.54), true)
-			Style.sprite(ci, "censer_s", tip, false, Color(1, 1, 1), 1.7, sa + 0.4)
-		"hammer":
-			Style.sprite(ci, "hammer_s", hand_pt + dir * 4.0, false, Color(1, 1, 1), 1.9, sa + 0.5)
-		"maul":
-			Style.sprite(ci, "maul", hand_pt + dir * 5.0, false, Color(1, 1, 1), 1.7, sa + 0.5)
-		"hatchet":
-			Style.sprite(ci, "hatchet", hand_pt + dir * 4.0, false, Color(1, 1, 1), 1.7, sa + 0.6)
 
 
 func _draw_arc_trail(ci: CanvasItem, x: float, y: float, r: float, a0: float, a1: float, z: float, col: Color) -> void:
@@ -927,6 +1155,82 @@ func _draw_slash(ci: CanvasItem, f: Dictionary, k: float) -> void:
 			var fade: float = float(i) / float(n)
 			ci.draw_colored_polygon(PackedVector2Array([inner[i], outer[i], outer[i + 1], inner[i + 1]]), Color(col.r, col.g, col.b, alpha * 0.42 * (0.35 + 0.65 * fade)))
 		ci.draw_polyline(PackedVector2Array(outer), Color(col.r, col.g, col.b, alpha * 0.9), 2.5)
+
+
+# ------------------------------------------------------------- atmosphere fx
+
+## A small glowing icon above every open door leading somewhere unvisited.
+func _draw_door_hints(ci: CanvasItem, game, t: float) -> void:
+	if bool(game.locked):
+		return
+	for d in game.room.doors:
+		var nid := int(d.get("to", -1))
+		if nid < 0 or nid >= game.nodes.size():
+			continue
+		var target: Dictionary = game.nodes[nid]
+		if bool(target.get("visited", false)):
+			continue
+		var kind := str(target.get("kind", ""))
+		if not DOOR_HINTS.has(kind):
+			continue
+		var dir := str(d.get("dir", "n"))
+		var z := (48.0 if dir == "n" or dir == "w" else 40.0) + sin(t * 2.6) * 2.0
+		var p := _p(float(d.x), float(d.y), z)
+		var col: Color = BEYOND_COL[kind]
+		_soft(ci, p, 27.0, 27.0, Color(col.r, col.g, col.b, 0.42))
+		_soft(ci, p, 12.0, 12.0, Color(1.0, 1.0, 1.0, 0.22))
+		Style.sprite(ci, str(DOOR_HINTS[kind]), p, false, Color(1, 1, 1, 0.96), 1.0)
+
+
+## Dust motes drift as real points in the room, catching the light as they rise.
+func _draw_motes(ci: CanvasItem, room: RoomData, t: float) -> void:
+	for m in _motes:
+		var z := 8.0 + fposmod(float(m.z) + t * float(m.s), 96.0)
+		var x := float(m.x) * room.w + sin(t * 0.4 + float(m.p)) * 16.0
+		var y := float(m.y) * room.h + cos(t * 0.3 + float(m.p)) * 16.0
+		var p := _p(x, y, z)
+		if p.x < -8.0 or p.y < -8.0 or p.x > room.lu + 120.0 or p.y > room.lv * 0.5 + 160.0:
+			continue
+		var twinkle := 0.26 + 0.16 * (0.5 + 0.5 * sin(t * 1.7 + float(m.p) * 1.3))
+		ci.draw_rect(Rect2(roundf(p.x), roundf(p.y), 1.5, 1.5), Color(1.0, 0.9, 0.72, twinkle), true)
+
+
+## Moonlight falls through stained glass as widening, dusty shafts. The rose
+## window of the bishop's hall gets a warmer beam of its own.
+func _draw_shafts(ci: CanvasItem, room: RoomData, game, t: float) -> void:
+	if room.shafts.is_empty():
+		return
+	var dawn := float(game.dawn) if game != null else 0.0
+	var strength := 0.2 + dawn * 0.34
+	for s in room.shafts:
+		var p0 := Vector2(float(s.x0), float(s.y0))
+		var p1 := Vector2(float(s.x1), float(s.y1))
+		var axis := p1 - p0
+		if axis.length() < 0.5:
+			continue
+		var nrm := Vector2(-axis.y, axis.x).normalized()
+		var w0 := float(s.w0)
+		var w1 := float(s.w1)
+		var col: Color = s.get("c", Color(1.0, 0.72, 0.5))
+		# Chunks along the beam let it fade with distance from the window.
+		var chunks := 5
+		for j in chunks:
+			var k0 := float(j) / float(chunks)
+			var k1 := float(j + 1) / float(chunks)
+			var q0 := p0 + axis * k0
+			var q1 := p0 + axis * k1
+			var ww0 := lerpf(w0, w1, k0)
+			var ww1 := lerpf(w0, w1, k1)
+			var fade := (1.0 - 0.35 * (k0 + k1) * 0.5) * strength
+			var layers := [[1.0, 0.30], [0.62, 0.25], [0.28, 0.20]]
+			for layer in layers:
+				var f := float(layer[0])
+				var a := float(layer[1]) * fade
+				var quad := PackedVector2Array([
+					q0 + nrm * ww0 * f * 0.5, q0 - nrm * ww0 * f * 0.5,
+					q1 - nrm * ww1 * f * 0.5, q1 + nrm * ww1 * f * 0.5,
+				])
+				ci.draw_colored_polygon(quad, Color(col.r, col.g, col.b, a))
 
 
 func _draw_air_fx(ci: CanvasItem, game) -> void:

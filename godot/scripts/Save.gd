@@ -134,3 +134,15 @@ func record_run(score: int, hour_label: String, kills: int, won: bool) -> bool:
 	_save()
 	changed.emit()
 	return best
+
+
+## Removes a just-recorded run when the player chooses to descend and replace
+## that result with the harder night's ending (the web build does the same).
+func drop_score(score: int) -> void:
+	var kept: Array = []
+	for s in scores:
+		if int(s.get("score", -1)) != score:
+			kept.append(s)
+	scores = kept
+	_save()
+	changed.emit()

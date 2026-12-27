@@ -8,6 +8,8 @@ dist/
 godot/.godot/
 godot/*.tmp
 godot/.import/
+godot/_Probe*
+godot/_probe_out.txt
 
 # локальные инструменты и черновики
 tools/
