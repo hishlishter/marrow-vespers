@@ -1,0 +1,23 @@
+import path from "path";
+import { fileURLToPath } from "url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { viteSingleFile } from "vite-plugin-singlefile";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// https://vite.dev/config/
+export default defineConfig({
+  // Относительный base, чтобы сборка работала и на username.github.io/repo/.
+  base: "./",
+  // Сборка кладётся в docs/, откуда GitHub Pages раздаёт её с ветки main.
+  build: { outDir: "docs", emptyOutDir: true },
+  plugins: [react(), tailwindcss(), viteSingleFile()],
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "src"),
+    },
+  },
+});

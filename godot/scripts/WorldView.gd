@@ -1,0 +1,1035 @@
+class_name WorldView
+extends Node2D
+## Draws the isometric world (floor, walls, stone, candles, monk, foes, shots,
+## hazards and effects) and the additive light layer on top of it.
+## The node itself is the camera stage: its position is -cam (+ shake).
+
+const VIEW := Vector2(640.0, 360.0)
+const RISE := 6.0
+const TREAD := 10.0
+
+var main = null
+var scene_kind := "title"
+
+var _canvas: Node2D
+var _lights: Node2D
+var _floor_room: RoomData = null
+var _tiles: Array = []
+
+
+func setup(main_ref) -> void:
+	main = main_ref
+	_canvas = Node2D.new()
+	_canvas.name = "Canvas"
+	_canvas.modulate = Color(0.9, 0.86, 0.94)
+	_canvas.draw.connect(_draw_canvas)
+	add_child(_canvas)
+	_lights = Node2D.new()
+	_lights.name = "Lights"
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_lights.material = mat
+	_lights.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_lights.draw.connect(_draw_lights)
+	add_child(_lights)
+
+
+func refresh() -> void:
+	if _canvas != null:
+		_canvas.queue_redraw()
+		_lights.queue_redraw()
+
+
+# ------------------------------------------------------------------- helpers
+
+func _p(x: float, y: float, z: float = 0.0) -> Vector2:
+	return Vector2((x - y) * Iso.C, (x + y) * Iso.C * 0.5 - z)
+
+
+func _hp(room: RoomData) -> float:
+	return room.h
+
+
+func _theme(room: RoomData) -> Dictionary:
+	return Content.theme_for(main.game.hour if scene_kind == "run" else 0, scene_kind == "hub")
+
+
+func _hash01(i: int, j: int, salt: int = 0) -> float:
+	var n := (i * 374761393 + j * 668265263 + salt * 1274126177) & 0x7FFFFFFF
+	n = (n ^ (n >> 13)) * 1274126177 & 0x7FFFFFFF
+	return float(n & 0xFFFF) / 65535.0
+
+
+func _ellipse_pts(c: Vector2, rx: float, ry: float, n: int = 26, a0: float = 0.0, a1: float = TAU) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var closed := absf(a1 - a0) >= TAU - 0.001
+	var count := n if closed else n + 1
+	for i in count:
+		var a := a0 + (a1 - a0) * float(i) / float(n)
+		pts.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return pts
+
+
+func _ring(ci: CanvasItem, c: Vector2, rx: float, ry: float, col: Color, width: float = 2.0, n: int = 26) -> void:
+	if rx <= 0.5:
+		return
+	var pts := _ellipse_pts(c, rx, ry, n)
+	pts.append(pts[0])
+	ci.draw_polyline(pts, col, width)
+
+
+func _soft(ci: CanvasItem, c: Vector2, rx: float, ry: float, col: Color) -> void:
+	ci.draw_texture_rect(Style.glow_tex(), Rect2(c.x - rx, c.y - ry, rx * 2.0, ry * 2.0), false, col)
+
+
+func _flick(c: Dictionary, t: float) -> float:
+	var sd: float = float(c.seed)
+	var f := 0.86 + 0.10 * sin(t * 11.0 + sd) + 0.05 * sin(t * 23.7 + sd * 1.7)
+	if float(c.get("delay", 0.0)) > 0.0:
+		f *= 1.0
+	return clampf(f, 0.6, 1.1)
+
+
+## Picks the live scene state for drawing.
+func _state() -> Dictionary:
+	if scene_kind == "hub":
+		return {"room": main.hub.room, "player": main.hub.player, "cam": main.hub.cam, "game": null, "hub": main.hub}
+	return {"room": main.game.room, "player": main.game.player, "cam": main.game.cam, "game": main.game, "hub": null}
+
+
+# ------------------------------------------------------------- floor and walls
+
+func _build_tiles(room: RoomData, amb: Color) -> void:
+	_tiles.clear()
+	var step := 36.0
+	var nx := int(ceil(room.w / step))
+	var ny := int(ceil(room.h / step))
+	for j in ny:
+		for i in nx:
+			var x0 := i * step
+			var y0 := j * step
+			var x1 := minf(room.w, x0 + step)
+			var y1 := minf(room.h, y0 + step)
+			var h := _hash01(i, j, 3)
+			var shade := (h - 0.5) * 0.035
+			if (i + j) % 2 == 0:
+				shade += 0.012
+			var c := Color(0.185 + shade, 0.155 + shade, 0.175 + shade * 0.9).lerp(amb, 0.26)
+			var poly := PackedVector2Array([_p(x0, y0), _p(x1, y0), _p(x1, y1), _p(x0, y1)])
+			_tiles.append([poly, c])
+
+
+func _draw_floor(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
+	if _floor_room != room or _tiles.is_empty():
+		_floor_room = room
+		_build_tiles(room, amb)
+	var w := room.w
+	var h := room.h
+	# The void under the slab: a soft dark pool and the slab's thickness.
+	_soft(ci, _p(w * 0.5, h * 0.5, -30.0), w * 0.95, h * 0.62, Color(0, 0, 0, 0.5))
+	# Tiles.
+	for tile in _tiles:
+		ci.draw_colored_polygon(tile[0], tile[1])
+	# Slab edges (south-east faces): give the floor weight.
+	var deep := 30.0
+	var dark := Color(0.075, 0.06, 0.07, 0.98)
+	ci.draw_colored_polygon(PackedVector2Array([_p(w, 0.0), _p(w, h), _p(w, h, -deep), _p(w, 0.0, -deep)]), dark)
+	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, h), _p(w, h), _p(w, h, -deep), _p(0.0, h, -deep)]), dark.darkened(0.12))
+	var edge_col := Color(0.42, 0.36, 0.36, 0.5).lerp(amb, 0.3)
+	ci.draw_line(_p(w, 0.0), _p(w, h), edge_col, 1.5)
+	ci.draw_line(_p(0.0, h), _p(w, h), edge_col.lightened(0.15), 1.5)
+	# Tile seams (iso grid every 36 world units).
+	var seam := Color(0.05, 0.04, 0.05, 0.28)
+	var step := 36.0
+	var nx := int(ceil(w / step))
+	var ny := int(ceil(h / step))
+	for i in range(1, nx):
+		ci.draw_line(_p(i * step, 0.0), _p(i * step, h), seam, 1.0)
+	for j in range(1, ny):
+		ci.draw_line(_p(0.0, j * step), _p(w, j * step), seam, 1.0)
+	# Vignette-ish inner shade along the far walls (keeps the middle readable).
+	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(w, 0.0), _p(w, 14.0), _p(0.0, 14.0)]), Color(0, 0, 0, 0.22))
+	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0), _p(14.0, 0.0), _p(14.0, h), _p(0.0, h)]), Color(0, 0, 0, 0.22))
+
+
+func _draw_dais(ci: CanvasItem, room: RoomData, amb: Color) -> void:
+	for d in room.dais:
+		var steps: int = int(d.steps)
+		for k in range(steps - 1, -1, -1):
+			var inset: float = float(k) * TREAD + 14.0
+			var x0: float = float(d.u0) * Iso.AX + inset
+			var y0: float = float(d.v0) * Iso.AX + inset
+			var x1: float = float(d.u1) * Iso.AX - inset
+			var y1: float = float(d.v1) * Iso.AX - inset
+			if x1 - x0 < 20.0 or y1 - y0 < 20.0:
+				continue
+			var z := float(k + 1) * RISE
+			var top := Color(0.25, 0.21, 0.23).lerp(amb, 0.3).lightened(0.04 + 0.03 * k)
+			var side_a := Color(0.10, 0.08, 0.10, 0.95)
+			var side_b := Color(0.085, 0.07, 0.09, 0.95)
+			# Skirt: visible south (y=y1) and east (x=x1) faces.
+			ci.draw_colored_polygon(PackedVector2Array([_p(x1, y0, z), _p(x1, y1, z), _p(x1, y1, 0.0), _p(x1, y0, 0.0)]), side_a)
+			ci.draw_colored_polygon(PackedVector2Array([_p(x0, y1, z), _p(x1, y1, z), _p(x1, y1, 0.0), _p(x0, y1, 0.0)]), side_b)
+			ci.draw_colored_polygon(PackedVector2Array([_p(x0, y0, z), _p(x1, y0, z), _p(x1, y1, z), _p(x0, y1, z)]), top)
+			# Rim light on the top edge.
+			ci.draw_line(_p(x0, y1, z), _p(x1, y1, z), Color(0.7, 0.6, 0.58, 0.25), 1.0)
+			ci.draw_line(_p(x1, y0, z), _p(x1, y1, z), Color(0.6, 0.52, 0.55, 0.18), 1.0)
+
+
+func _draw_pools(ci: CanvasItem, room: RoomData, t: float) -> void:
+	for q in room.pools:
+		var c := _p(float(q.x), float(q.y))
+		var r: float = float(q.r)
+		var sd: float = float(q.seed)
+		var pulse := 0.5 + 0.5 * sin(t * 1.7 + sd)
+		ci.draw_colored_polygon(_ellipse_pts(c, r + 4.0, (r + 4.0) * 0.5, 22), Color(0.05, 0.06, 0.05, 0.85))
+		ci.draw_colored_polygon(_ellipse_pts(c, r, r * 0.5, 22), Color(0.16, 0.24, 0.12, 0.88).lerp(Color(0.3, 0.42, 0.16, 0.9), pulse * 0.35))
+		ci.draw_colored_polygon(_ellipse_pts(c + Vector2(-r * 0.2, -r * 0.06), r * 0.45, r * 0.2, 16), Color(0.5, 0.7, 0.3, 0.14 + 0.1 * pulse))
+		for k in 3:
+			var ph := fmod(t * 0.7 + sd + k * 0.37, 1.0)
+			ci.draw_circle(c + Vector2(sin(sd + k * 2.1 + t) * r * 0.45, -6.0 - ph * 10.0), 1.6, Color(0.7, 0.86, 0.45, 0.5 * (1.0 - ph)))
+
+
+func _wall_poly(along_north: bool, a0: float, a1: float, z0: float, z1: float) -> PackedVector2Array:
+	# A vertical quad on the north wall (y=0, varying x) or west wall (x=0, varying y).
+	if along_north:
+		return PackedVector2Array([_p(a0, 0.0, z0), _p(a1, 0.0, z0), _p(a1, 0.0, z1), _p(a0, 0.0, z1)])
+	return PackedVector2Array([_p(0.0, a0, z0), _p(0.0, a1, z0), _p(0.0, a1, z1), _p(0.0, a0, z1)])
+
+
+func _draw_walls(ci: CanvasItem, room: RoomData, amb: Color, th: Dictionary, t: float) -> void:
+	var w := room.w
+	var h := room.h
+	var wall := room.wall
+	var is_hub := room.kind == "hub"
+	var face_n := Color(0.20, 0.165, 0.185).lerp(amb, 0.36)
+	var face_w := Color(0.15, 0.125, 0.145).lerp(amb, 0.34)
+	# North wall (y = 0).
+	ci.draw_colored_polygon(_wall_poly(true, 0.0, w, 0.0, wall), face_n)
+	# West wall (x = 0).
+	ci.draw_colored_polygon(_wall_poly(false, 0.0, h, 0.0, wall), face_w)
+	# Corner shading.
+	ci.draw_colored_polygon(_wall_poly(false, 0.0, 30.0, 0.0, wall), Color(0, 0, 0, 0.22))
+
+	# Courses of masonry.
+	var line_n := Color(0, 0, 0, 0.22)
+	var z := 22.0
+	while z < wall:
+		ci.draw_line(_p(0.0, 0.0, z), _p(w, 0.0, z), line_n, 1.0)
+		ci.draw_line(_p(0.0, 0.0, z), _p(0.0, h, z), Color(0, 0, 0, 0.26), 1.0)
+		z += 22.0
+	# Vertical joints, staggered per course.
+	var row := 0
+	z = 0.0
+	while z < wall - 22.0:
+		var xoff := 24.0 if row % 2 == 0 else 40.0
+		var x := xoff
+		while x < w:
+			ci.draw_line(_p(x, 0.0, z), _p(x, 0.0, z + 22.0), Color(0, 0, 0, 0.18), 1.0)
+			x += 46.0
+		var y := xoff + 10.0
+		while y < h:
+			ci.draw_line(_p(0.0, y, z), _p(0.0, y, z + 22.0), Color(0, 0, 0, 0.2), 1.0)
+			y += 46.0
+		z += 22.0
+		row += 1
+	# Pilasters.
+	var high := Color(0.26, 0.215, 0.24).lerp(amb, 0.36)
+	var cap := Color(0.33, 0.27, 0.28).lerp(amb, 0.3)
+	var px := 0.0
+	while px <= w + 0.1:
+		var x0 := maxf(0.0, px - 7.0)
+		var x1 := minf(w, px + 7.0)
+		ci.draw_colored_polygon(_wall_poly(true, x0, x1, 0.0, wall - 10.0), high)
+		ci.draw_colored_polygon(_wall_poly(true, maxf(0.0, x0 - 3.0), minf(w, x1 + 3.0), wall - 14.0, wall - 4.0), cap)
+		ci.draw_colored_polygon(_wall_poly(true, maxf(0.0, x0 - 3.0), minf(w, x1 + 3.0), 0.0, 12.0), cap.darkened(0.15))
+		px += 74.0
+	var py := 0.0
+	while py <= h + 0.1:
+		var y0 := maxf(0.0, py - 7.0)
+		var y1 := minf(h, py + 7.0)
+		ci.draw_colored_polygon(_wall_poly(false, y0, y1, 0.0, wall - 10.0), high.darkened(0.12))
+		ci.draw_colored_polygon(_wall_poly(false, maxf(0.0, y0 - 3.0), minf(h, y1 + 3.0), wall - 14.0, wall - 4.0), cap.darkened(0.1))
+		ci.draw_colored_polygon(_wall_poly(false, maxf(0.0, y0 - 3.0), minf(h, y1 + 3.0), 0.0, 12.0), cap.darkened(0.22))
+		py += 74.0
+
+	# Wall caps: a lit parapet strip.
+	var cap_top := Color(0.30, 0.25, 0.27).lerp(amb, 0.4)
+	var thick := 16.0
+	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0, wall), _p(w, 0.0, wall), _p(w, -thick, wall), _p(0.0, -thick, wall)]), cap_top)
+	ci.draw_colored_polygon(PackedVector2Array([_p(0.0, 0.0, wall), _p(0.0, h, wall), _p(-thick, h, wall), _p(-thick, 0.0, wall)]), cap_top.darkened(0.12))
+	ci.draw_line(_p(0.0, -thick, wall), _p(w, -thick, wall), Color(0, 0, 0, 0.5), 2.0)
+	ci.draw_line(_p(-thick, 0.0, wall), _p(-thick, h, wall), Color(0, 0, 0, 0.5), 2.0)
+	ci.draw_line(_p(0.0, 0.0, wall), _p(w, 0.0, wall), Color(0.85, 0.72, 0.6, 0.22), 1.5)
+	ci.draw_line(_p(0.0, 0.0, wall), _p(0.0, h, wall), Color(0.8, 0.68, 0.6, 0.16), 1.5)
+
+	# Gothic stained window in the bishop's hall.
+	if room.kind == "boss":
+		_draw_window(ci, room, wall, t, th)
+
+	# Trails of old damp down the walls.
+	for i in 9:
+		var hx := _hash01(i, 4, 11) * w
+		var hgt := 30.0 + _hash01(i, 9, 5) * 70.0
+		ci.draw_colored_polygon(PackedVector2Array([_p(hx, 0.0, wall - 6.0), _p(hx + 8.0, 0.0, wall - 6.0), _p(hx + 5.0, 0.0, wall - 6.0 - hgt), _p(hx + 1.0, 0.0, wall - 6.0 - hgt)]), Color(0, 0, 0, 0.14))
+	# Doorways.
+	for d in room.doors:
+		_draw_door(ci, room, d, wall, th, t, is_hub)
+
+
+func _draw_window(ci: CanvasItem, room: RoomData, wall: float, t: float, th: Dictionary) -> void:
+	var cx := room.w * 0.5
+	var half_w := 62.0
+	var base_z := 44.0
+	var top_z := wall - 8.0
+	var spring := top_z - 64.0
+	# Stone frame.
+	var outer := PackedVector2Array([
+		_p(cx - half_w - 10.0, 0.0, base_z - 8.0), _p(cx + half_w + 10.0, 0.0, base_z - 8.0),
+		_p(cx + half_w + 10.0, 0.0, spring + 10.0), _p(cx + 26.0, 0.0, spring + 44.0), _p(cx, 0.0, top_z + 10.0),
+		_p(cx - 26.0, 0.0, spring + 44.0), _p(cx - half_w - 10.0, 0.0, spring + 10.0),
+	])
+	ci.draw_colored_polygon(outer, Color(0.32, 0.27, 0.3).lerp(th.amb, 0.3))
+	var glass := PackedVector2Array([
+		_p(cx - half_w, 0.0, base_z), _p(cx + half_w, 0.0, base_z),
+		_p(cx + half_w, 0.0, spring), _p(cx + 18.0, 0.0, spring + 34.0), _p(cx, 0.0, top_z - 4.0),
+		_p(cx - 18.0, 0.0, spring + 34.0), _p(cx - half_w, 0.0, spring),
+	])
+	var pulse := 0.5 + 0.5 * sin(t * 1.3)
+	var c_lo := Color(0.42, 0.1, 0.16).lerp(Color(0.86, 0.25, 0.2), pulse * 0.4)
+	ci.draw_colored_polygon(glass, c_lo)
+	# Three lancets + a rose.
+	var cols := [Color(0.95, 0.62, 0.3, 0.5), Color(0.72, 0.32, 0.62, 0.45), Color(0.4, 0.55, 0.9, 0.45)]
+	for i in 3:
+		var lx0 := cx - 44.0 + i * 30.0
+		var lx1 := lx0 + 26.0
+		var ltop := spring - 8.0 + absf(float(i) - 1.0) * 14.0
+		ci.draw_colored_polygon(PackedVector2Array([_p(lx0, 0.0, base_z + 8.0), _p(lx1, 0.0, base_z + 8.0), _p(lx1, 0.0, ltop - 14.0), _p((lx0 + lx1) * 0.5, 0.0, ltop), _p(lx0, 0.0, ltop - 14.0)]), cols[i])
+		ci.draw_line(_p(lx0, 0.0, base_z + 8.0), _p(lx0, 0.0, ltop - 14.0), Color(0.08, 0.06, 0.07, 0.9), 2.0)
+		ci.draw_line(_p(lx1, 0.0, base_z + 8.0), _p(lx1, 0.0, ltop - 14.0), Color(0.08, 0.06, 0.07, 0.9), 2.0)
+	var rose := _p(cx, 0.0, top_z - 36.0)
+	ci.draw_colored_polygon(_ellipse_pts(rose, 15.0, 15.0, 18), Color(0.95, 0.75, 0.4, 0.6))
+	ci.draw_colored_polygon(_ellipse_pts(rose, 8.0, 8.0, 14), Color(0.5, 0.12, 0.18, 0.9))
+	_ring(ci, rose, 15.0, 15.0, Color(0.08, 0.06, 0.07, 0.95), 2.5, 18)
+	# Mullions.
+	ci.draw_line(_p(cx - 15.0, 0.0, base_z), _p(cx - 15.0, 0.0, spring + 10.0), Color(0.08, 0.06, 0.07, 0.9), 3.0)
+	ci.draw_line(_p(cx + 15.0, 0.0, base_z), _p(cx + 15.0, 0.0, spring + 10.0), Color(0.08, 0.06, 0.07, 0.9), 3.0)
+	ci.draw_line(_p(cx - half_w, 0.0, base_z), _p(cx + half_w, 0.0, base_z), Color(0.08, 0.06, 0.07, 0.9), 3.0)
+	# Sill and arch outline.
+	ci.draw_line(_p(cx - half_w, 0.0, spring), _p(cx + half_w, 0.0, spring), Color(0.08, 0.06, 0.07, 0.8), 2.0)
+	var edge := glass.duplicate()
+	edge.append(glass[0])
+	ci.draw_polyline(edge, Color(0.08, 0.06, 0.07, 0.95), 3.0)
+
+
+func _draw_door(ci: CanvasItem, room: RoomData, d: Dictionary, wall: float, th: Dictionary, t: float, is_hub: bool) -> void:
+	var dir := str(d.dir)
+	var open: bool = bool(d.open)
+	var cx := float(d.x)
+	var cy := float(d.y)
+	var hw := 30.0
+	var dh := 88.0
+	var glow_col := Color(1.0, 0.72, 0.36) if open else Color(0.85, 0.18, 0.14)
+	if is_hub and open:
+		glow_col = Color(1.0, 0.8, 0.45)
+	if dir == "n" or dir == "w":
+		var along_n := dir == "n"
+		var mid := cx if along_n else cy
+		var base_z := 6.0
+		var arch_h := dh
+		# Dark arch inset on the wall face.
+		var pts: PackedVector2Array
+		if along_n:
+			pts = PackedVector2Array([
+				_p(mid - hw, 0.0, base_z), _p(mid + hw, 0.0, base_z), _p(mid + hw, 0.0, arch_h),
+				_p(mid + 16.0, 0.0, arch_h + 16.0), _p(mid, 0.0, arch_h + 30.0), _p(mid - 16.0, 0.0, arch_h + 16.0), _p(mid - hw, 0.0, arch_h),
+			])
+		else:
+			pts = PackedVector2Array([
+				_p(0.0, mid - hw, base_z), _p(0.0, mid + hw, base_z), _p(0.0, mid + hw, arch_h),
+				_p(0.0, mid + 16.0, arch_h + 16.0), _p(0.0, mid, arch_h + 30.0), _p(0.0, mid - 16.0, arch_h + 16.0), _p(0.0, mid - hw, arch_h),
+			])
+		ci.draw_colored_polygon(pts, Color(0.035, 0.028, 0.032, 1.0))
+		var loop := pts.duplicate()
+		loop.append(pts[0])
+		ci.draw_polyline(loop, Color(0.42, 0.35, 0.34, 0.9), 3.0)
+		# Light spilling from the arch when open; portcullis when shut.
+		var c := _p(mid, 0.0, arch_h * 0.5) if along_n else _p(0.0, mid, arch_h * 0.5)
+		if open:
+			ci.draw_colored_polygon(_ellipse_pts(c, 22.0, 34.0, 16), Color(glow_col.r, glow_col.g, glow_col.b, 0.16 + 0.04 * sin(t * 4.0)))
+		else:
+			for i in 5:
+				var off := -hw + 8.0 + i * 11.0
+				if along_n:
+					ci.draw_line(_p(mid + off, 0.0, base_z), _p(mid + off, 0.0, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
+				else:
+					ci.draw_line(_p(0.0, mid + off, base_z), _p(0.0, mid + off, arch_h + 6.0), Color(0.3, 0.26, 0.28, 0.95), 3.0)
+			if along_n:
+				ci.draw_line(_p(mid - hw, 0.0, 40.0), _p(mid + hw, 0.0, 40.0), Color(0.3, 0.26, 0.28, 0.95), 4.0)
+			else:
+				ci.draw_line(_p(0.0, mid - hw, 40.0), _p(0.0, mid + hw, 40.0), Color(0.3, 0.26, 0.28, 0.95), 4.0)
+	# Threshold mat inside the room for every door.
+	var mat_col := Color(0.34, 0.27, 0.26, 0.55) if open else Color(0.2, 0.16, 0.17, 0.5)
+	match dir:
+		"n":
+			ci.draw_colored_polygon(PackedVector2Array([_p(cx - hw, 0.0), _p(cx + hw, 0.0), _p(cx + hw, 46.0), _p(cx - hw, 46.0)]), Color(glow_col.r, glow_col.g, glow_col.b, 0.10))
+			ci.draw_polyline(PackedVector2Array([_p(cx - hw, 46.0), _p(cx + hw, 46.0)]), mat_col, 2.0)
+		"w":
+			ci.draw_colored_polygon(PackedVector2Array([_p(0.0, cy - hw), _p(46.0, cy - hw), _p(46.0, cy + hw), _p(0.0, cy + hw)]), Color(glow_col.r, glow_col.g, glow_col.b, 0.10))
+			ci.draw_polyline(PackedVector2Array([_p(46.0, cy - hw), _p(46.0, cy + hw)]), mat_col, 2.0)
+		"s":
+			ci.draw_colored_polygon(PackedVector2Array([_p(cx - hw, room.h - 46.0), _p(cx + hw, room.h - 46.0), _p(cx + hw, room.h), _p(cx - hw, room.h)]), Color(glow_col.r, glow_col.g, glow_col.b, 0.12))
+			ci.draw_polyline(PackedVector2Array([_p(cx - hw, room.h - 46.0), _p(cx + hw, room.h - 46.0)]), mat_col, 2.5)
+		"e":
+			ci.draw_colored_polygon(PackedVector2Array([_p(room.w - 46.0, cy - hw), _p(room.w, cy - hw), _p(room.w, cy + hw), _p(room.w - 46.0, cy + hw)]), Color(glow_col.r, glow_col.g, glow_col.b, 0.12))
+			ci.draw_polyline(PackedVector2Array([_p(room.w - 46.0, cy - hw), _p(room.w - 46.0, cy + hw)]), mat_col, 2.5)
+
+
+# ------------------------------------------------------------- world render
+
+const HUB_ICONS := {
+	"melee": {"flail": "censer_s", "hammer": "hammer_s", "cleaver": "hatchet", "maul": "maul"},
+	"ranged": {"xbow": "xbow", "pistol": "pistol", "gonne": "gonne", "caster": "caster"},
+	"vow": {"silence": "skull", "candle": "votive", "flesh": "reliquary", "ash": "urn"},
+}
+const HUB_DEFAULT := {"melee": "censer_s", "ranged": "xbow", "vow": "votive"}
+
+
+func _draw_canvas() -> void:
+	var st := _state()
+	var room: RoomData = st.get("room", null)
+	if room == null:
+		return
+	var ci: CanvasItem = _canvas
+	var game = st.get("game", null)
+	var hub = st.get("hub", null)
+	var pl: Player = st.player
+	var t: float = float(hub.time) if hub != null else float(game.time)
+	var th := _theme(room)
+	var amb: Color = th.get("amb", Color(0.3, 0.3, 0.4))
+	_draw_floor(ci, room, amb, th, t)
+	_draw_dais(ci, room, amb)
+	_draw_pools(ci, room, t)
+	_draw_walls(ci, room, amb, th, t)
+	if room.kind == "hub":
+		# The north gate into the night (the armoury has no floor-graph links, so draw its arch here).
+		_draw_door(ci, room, {"dir": "n", "x": room.w * 0.5, "y": 0.0, "open": true}, room.wall, th, t, true)
+	if game != null:
+		_draw_ground_fx(ci, game, t)
+	# Depth-sorted cast.
+	var items: Array = []
+	for p in room.props:
+		if not bool(p.get("dead", false)):
+			items.append({"sy": float(p.y), "k": "prop", "d": p})
+	for c in room.candles:
+		items.append({"sy": float(c.y), "k": "candle", "d": c})
+	if hub != null and room.hub.has("spots"):
+		for sp in room.hub.spots:
+			items.append({"sy": float(sp.y) + 0.1, "k": "spot", "d": sp})
+	if game != null:
+		for d in game.drops:
+			items.append({"sy": float(d.y), "k": "drop", "d": d})
+		for e in game.foes:
+			if not e.gone:
+				items.append({"sy": float(e.y), "k": "foe", "d": e})
+		if not room.exit.is_empty():
+			items.append({"sy": float(room.exit.y), "k": "gate", "d": room.exit})
+	items.append({"sy": float(pl.y), "k": "player", "d": pl})
+	items.sort_custom(func(a, b): return float(a.sy) < float(b.sy))
+	for it in items:
+		match str(it.k):
+			"prop":
+				_draw_prop(ci, it.d, t)
+			"candle":
+				_draw_candle(ci, it.d, t)
+			"spot":
+				_draw_spot_icon(ci, hub, it.d, t)
+			"drop":
+				_draw_drop(ci, it.d, t)
+			"foe":
+				_draw_foe(ci, it.d, t)
+			"gate":
+				_draw_gate_marker(ci, it.d, t)
+			"player":
+				_draw_player(ci, game, hub, pl, t)
+	if hub != null:
+		_draw_hub_exit(ci, room, hub, t)
+	if game != null:
+		_draw_air_fx(ci, game)
+		_draw_foe_bars(ci, game)
+
+
+# ------------------------------------------------------------------- the cast
+
+func _draw_prop(ci: CanvasItem, p: Dictionary, t: float) -> void:
+	var spr := str(p.get("spr", "pillar"))
+	var x := float(p.x)
+	var y := float(p.y)
+	var base := _p(x, y)
+	var big: bool = spr == "altar" or spr == "throne" or spr == "sarcophagus" or spr == "statue" or spr == "pillar"
+	if big:
+		var wide: float = 54.0 if (spr == "sarcophagus" or spr == "altar" or spr == "throne") else (26.0 if spr == "pillar" else 30.0)
+		_soft(ci, base + Vector2(4.0, 1.0), wide, wide * 0.42, Color(0, 0, 0, 0.46))
+	if spr == "pillar" or spr == "statue":
+		_soft(ci, base + Vector2(0.0, -48.0), 20.0, 40.0, Color(0, 0, 0, 0.3))
+	var sh := float(p.get("shake", 0.0))
+	if sh > 0.0:
+		base += Vector2(sin(t * 85.0 + x) * sh * 16.0, 0.0)
+	var can_flip: bool = spr == "urn" or spr == "heap" or spr == "statue"
+	Style.draw_atlas(ci, spr, base, bool(p.get("flip", false)) and can_flip)
+
+
+func _draw_candle(ci: CanvasItem, c: Dictionary, t: float) -> void:
+	var foot := _p(float(c.x), float(c.y))
+	var sd := float(c.get("seed", 0.0))
+	var lit := bool(c.lit)
+	var flick := _flick(c, t)
+	_soft(ci, foot, 11.0, 5.0, Color(0, 0, 0, 0.5))
+	# Iron stand.
+	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.12, 0.1, 0.12), 3.0)
+	ci.draw_line(foot + Vector2(0, -1), foot + Vector2(0, -22), Color(0.4, 0.34, 0.33, 0.55), 1.0)
+	ci.draw_line(foot + Vector2(-5, -1), foot + Vector2(5, -1), Color(0.12, 0.1, 0.12), 2.0)
+	var pan := foot + Vector2(0, -23)
+	ci.draw_colored_polygon(PackedVector2Array([pan + Vector2(-8, 0), pan + Vector2(8, 0), pan + Vector2(5, 3), pan + Vector2(-5, 3)]), Color(0.2, 0.16, 0.19))
+	# Wax column.
+	var wcol := Color(0.86, 0.8, 0.68) if lit else Color(0.48, 0.45, 0.43)
+	ci.draw_rect(Rect2(pan.x - 2.5, pan.y - 9.0, 5.0, 9.0), wcol, true)
+	ci.draw_rect(Rect2(pan.x - 2.5, pan.y - 9.0, 1.5, 9.0), Color(1, 1, 1, 0.25), true)
+	if lit:
+		var spr := "flame%d" % (int(t * 9.0 + sd) % 3)
+		Style.sprite(ci, spr, pan + Vector2(0, -8.0), false, Color(1, 1, 1, 1), 1.0 + (flick - 0.86) * 0.7)
+
+
+func _spot_icon(hub, sp: Dictionary) -> String:
+	var kind := str(sp.k)
+	var id := ""
+	if kind == "melee":
+		id = str(hub.sel_melee)
+	elif kind == "ranged":
+		id = str(hub.sel_ranged)
+	else:
+		id = str(hub.sel_vow)
+	var table: Dictionary = HUB_ICONS.get(kind, {})
+	if id != "" and table.has(id):
+		return str(table[id])
+	return str(HUB_DEFAULT.get(kind, "votive"))
+
+
+func _draw_spot_icon(ci: CanvasItem, hub, sp: Dictionary, t: float) -> void:
+	if hub == null:
+		return
+	var fx := float(sp.x)
+	var fy := float(sp.y)
+	var base := _p(fx, fy)
+	# A small halo rising from the altar cloth.
+	_soft(ci, base + Vector2(0, -8.0), 46.0, 22.0, Color(1.0, 0.76, 0.42, 0.22))
+	var pos := base + Vector2(0.0, -74.0 + sin(t * 2.0 + fx * 0.05) * 3.0)
+	var ico := _spot_icon(hub, sp)
+	var pulse := 0.5 + 0.5 * sin(t * 2.4 + fx * 0.03)
+	_soft(ci, pos, 30.0, 30.0, Color(1.0, 0.82, 0.5, 0.16 + 0.08 * pulse))
+	var sc := 1.25
+	var inf := Atlas.info(ico)
+	if not inf.is_empty():
+		sc = clampf(30.0 / maxf(8.0, float(inf.h)), 0.9, 1.7)
+	Style.sprite(ci, ico, pos, false, Color(1.0, 0.97, 0.9, 1.0), sc)
+	# Little pointer bobbing under the icon.
+	var tip := pos + Vector2(0, 22.0 + sin(t * 3.0) * 1.5)
+	ci.draw_colored_polygon(PackedVector2Array([tip + Vector2(-4, 0), tip + Vector2(4, 0), tip + Vector2(0, 5)]), Style.GOLD)
+
+
+func _draw_hub_exit(ci: CanvasItem, room: RoomData, hub, t: float) -> void:
+	if hub == null or not room.hub.has("exit"):
+		return
+	var ex: Dictionary = room.hub.exit
+	var c := _p(float(ex.x), float(ex.y))
+	var ok: bool = hub.ready()
+	var col := Color(1.0, 0.82, 0.48) if ok else Color(0.82, 0.3, 0.24)
+	var pulse := 0.5 + 0.5 * sin(t * 2.6)
+	# Light pool on the threshold.
+	ci.draw_colored_polygon(_ellipse_pts(c + Vector2(0, 22), 34.0, 16.0, 20), Color(col.r, col.g, col.b, 0.12 + 0.07 * pulse))
+	# Hanging chain and lantern.
+	var lamp := c + Vector2(0, -66)
+	ci.draw_line(c + Vector2(0, -106), lamp + Vector2(0, -9), Color(0.16, 0.13, 0.15), 2.0)
+	ci.draw_colored_polygon(PackedVector2Array([lamp + Vector2(-9, -9), lamp + Vector2(9, -9), lamp + Vector2(11, 5), lamp + Vector2(-11, 5)]), Color(0.14, 0.11, 0.13))
+	ci.draw_colored_polygon(PackedVector2Array([lamp + Vector2(-6, -6), lamp + Vector2(6, -6), lamp + Vector2(8, 3), lamp + Vector2(-8, 3)]), Color(col.r, col.g, col.b, 0.72 + 0.25 * pulse))
+	ci.draw_line(lamp + Vector2(-11, 5), lamp + Vector2(11, 5), Color(0.3, 0.25, 0.25), 2.0)
+	# A thin beam toward the threshold when the night is open.
+	if ok:
+		ci.draw_colored_polygon(PackedVector2Array([lamp + Vector2(-7, 4), lamp + Vector2(7, 4), c + Vector2(22, 30), c + Vector2(-22, 30)]), Color(col.r, col.g, col.b, 0.07 + 0.04 * pulse))
+
+
+func _draw_gate_marker(ci: CanvasItem, g: Dictionary, t: float) -> void:
+	# The opening that appears in the north when a warden falls.
+	var c := _p(float(g.x), float(g.y) + 14.0)
+	var pulse := 0.5 + 0.5 * sin(t * 3.0)
+	ci.draw_colored_polygon(_ellipse_pts(c, 40.0, 18.0, 22), Color(1.0, 0.82, 0.45, 0.14 + 0.08 * pulse))
+	_ring(ci, c, 40.0, 18.0, Color(1.0, 0.85, 0.5, 0.55 + 0.25 * pulse), 2.0, 22)
+	_ring(ci, c, 22.0 + 6.0 * pulse, 10.0 + 3.0 * pulse, Color(1.0, 0.9, 0.62, 0.7), 2.0, 18)
+
+
+func _draw_drop(ci: CanvasItem, d: Dictionary, t: float) -> void:
+	var kind := str(d.get("kind", "shard"))
+	var pos := _p(float(d.x), float(d.y), float(d.get("z", 7.0)) + sin(t * 5.0 + float(d.x)) * 1.5)
+	_soft(ci, _p(float(d.x), float(d.y), 0.0), 9.0, 4.0, Color(0, 0, 0, 0.45))
+	_soft(ci, pos, 18.0, 18.0, Color(1.0, 0.78, 0.42, 0.3))
+	Style.sprite(ci, "votive" if kind == "candle" else "shard", pos, false, Color(1, 1, 1, 1), 1.0)
+
+
+func _draw_foe(ci: CanvasItem, e: Enemy, t: float) -> void:
+	if e.dead and not e.is_boss:
+		return
+	var spr: String = e.sprite_name()
+	var inf: Dictionary = Atlas.info(spr)
+	if inf.is_empty():
+		return
+	var foot := _p(e.x, e.y)
+	var lift: float = float(e.z)
+	if e.fly and e.spawn <= 0.0:
+		lift += sin(t * 3.0 + e.seed_f) * 2.0
+	var pos := _p(e.x, e.y, lift)
+	_soft(ci, foot + Vector2(0, 2), maxf(10.0, float(e.r) * 1.9), maxf(5.0, float(e.r) * 0.85), Color(0, 0, 0, 0.5))
+	if e.spawn > 0.0:
+		var k: float = 1.0 - clampf(e.spawn / maxf(0.01, e.spawn_t), 0.0, 1.0)
+		if k <= 0.02:
+			return
+		# Rising out of the floor: reveal only the lower part.
+		Style.draw_atlas(ci, spr, pos, e.flip, Color(0.8, 0.5, 0.52, 0.9), 0.0, float(inf.h) * k)
+		return
+	var mod := Color(1, 1, 1, 1)
+	if e.dead:
+		mod = Color(0.8, 0.72, 0.76, 0.5)
+	elif e.hurt_t > 0.0:
+		mod = Color(1.0, 0.78, 0.74, 1.0)
+	if e.elite or e.warden:
+		var nim := pos + Vector2(0.0, -(float(inf.ay) - 6.0))
+		Style.sprite(ci, "nimbus", nim, false, Color(1.0, 0.86, 0.5, 0.85), 1.3 if not e.is_boss else 2.2)
+	var flash := 0.0
+	if e.flash > 0.0:
+		flash = clampf(e.flash / 0.14, 0.0, 1.0) * 0.7
+	Style.draw_atlas(ci, spr, pos, e.flip, mod, flash)
+
+
+func _draw_player(ci: CanvasItem, game, hub, pl: Player, t: float) -> void:
+	if pl.dead and pl.dead_t > 0.5:
+		return
+	var foot := _p(pl.x, pl.y)
+	var look_i: int = clampi(pl.look, 0, Player.LOOKS.size() - 1)
+	var spr := str(Player.LOOKS[look_i][0])
+	var flipv := bool(pl.flip)
+	var hover: float = float(pl.z) + float(pl.bob)
+	var pos := _p(pl.x, pl.y, hover)
+	if pl.dead:
+		pos += Vector2(0.0, float(pl.dead_t) * 18.0)
+	_soft(ci, foot + Vector2(0, 2), 15.0, 6.0, Color(0, 0, 0, 0.55))
+	# Dash afterimages.
+	for gh in pl.ghosts:
+		var gp := _p(float(gh.x), float(gh.y), 0.0)
+		var gl: int = clampi(int(gh.look), 0, Player.LOOKS.size() - 1)
+		Style.draw_atlas(ci, str(Player.LOOKS[gl][0]), gp, bool(gh.flip), Color(0.72, 0.74, 0.98, 0.34 * (1.0 - float(gh.t) / 0.26)))
+	var mod := Color(1, 1, 1, 1)
+	if pl.inv > 0.0 and not pl.dead and int(t * 24.0) % 2 == 0:
+		mod = Color(1, 1, 1, 0.55)
+	if pl.dead:
+		mod = Color(0.78, 0.72, 0.75, clampf(1.0 - (float(pl.dead_t) - 0.2) / 0.3, 0.0, 1.0))
+	var flash := 0.0
+	if pl.flash > 0.0:
+		flash = 0.6 * clampf(pl.flash / 0.3, 0.0, 1.0)
+
+	# Which weapons are in hand.
+	var melee_id := "flail"
+	var ranged_id := "xbow"
+	if game != null:
+		melee_id = str(game.melee_id)
+		ranged_id = str(game.ranged_id)
+	elif hub != null:
+		if str(hub.sel_melee) != "":
+			melee_id = str(hub.sel_melee)
+		if str(hub.sel_ranged) != "":
+			ranged_id = str(hub.sel_ranged)
+	var mst: Dictionary = WeaponData.melee(melee_id)
+	var hand_pt := pos + pl.hand
+	var wa: float = pl.weapon_angle()
+	var sa: float = Iso.seen(wa)
+	var up_look: bool = pl.look == 6 or pl.look == 7 or pl.look == 5
+
+	if not pl.dead and up_look:
+		_draw_melee_fx(ci, pl, mst, pos, sa, t)
+	Style.draw_atlas(ci, spr, pos, flipv, mod, flash)
+	if pl.dead:
+		return
+	if not up_look:
+		_draw_melee_fx(ci, pl, mst, pos, sa, t)
+	# Muzzle flash of a shot just fired.
+	if pl.kick_flash > 0.0:
+		var dir := Vector2(cos(sa), sin(sa) * 0.5).normalized()
+		_soft(ci, hand_pt + dir * 12.0, 16.0, 16.0, Color(1.0, 0.85, 0.5, 0.6 * clampf(pl.kick_flash / 0.08, 0.0, 1.0)))
+	# Rite ring while it charges.
+	if pl.act == "rite":
+		pass
+
+
+func _draw_melee_fx(ci: CanvasItem, pl: Player, mst: Dictionary, pos: Vector2, sa: float, t: float) -> void:
+	var hand_pt := pos + pl.hand
+	var dir := Vector2(cos(sa), sin(sa) * 0.5 + 0.001).normalized()
+	var kind := str(mst.kind)
+	var reach: float = float(Content.REACH) * float(mst.reach)
+	# Sweep / whirl arc.
+	if pl.act == "sweep" or (pl.act == "whirl" and pl.act_t < 0.5):
+		var a0: float = float(pl.atk_angle)
+		if pl.act == "sweep":
+			var dur: float = pl._sweep_dur(mst)
+			var k: float = clampf(float(pl.act_t) / maxf(0.01, dur), 0.0, 1.0)
+			var from_a: float = a0 - 2.0
+			var to_a: float = a0 + lerpf(-2.0, 2.0, Iso.ease_out(k))
+			_draw_arc_trail(ci, pl.x, pl.y, reach + 4.0, from_a, to_a, 22.0, Color(1.0, 0.78, 0.45, 0.75 * (1.0 - k * 0.6)))
+		else:
+			var k2: float = clampf(fmod(float(pl.act_t), 0.27) / 0.27, 0.0, 1.0)
+			var wa: float = a0 + float(pl.act_t) * 26.0
+			_draw_arc_trail(ci, pl.x, pl.y, reach * 0.98, wa - 1.9, wa, 22.0, Color(1.0, 0.76, 0.42, 0.55 * (1.0 - k2 * 0.5)))
+	# Slam target ring while winding a hammer / maul blow.
+	if pl.act == "wind":
+		var full: bool = pl.charge >= 0.999
+		var sr: float = (70.0 if full else 48.0) * float(pl.cur_mst.get("slam", 1.0)) * float(mst.reach)
+		var pt := Vector2(pl.x + cos(pl.face) * 50.0 * float(mst.reach), pl.y + sin(pl.face) * 50.0 * float(mst.reach))
+		var c := _p(pt.x, pt.y, 2.0)
+		var ck: float = clampf(float(pl.charge), 0.0, 1.0)
+		var col := Color(1.0, 0.82, 0.45) if full else Color(1.0, 0.6, 0.36)
+		ci.draw_colored_polygon(_ellipse_pts(c, sr, sr * 0.5, 26), Color(col.r, col.g, col.b, 0.08 + 0.14 * ck))
+		_ring(ci, c, sr, sr * 0.5, Color(col.r, col.g, col.b, 0.45 + 0.4 * ck), 2.0, 26)
+		_ring(ci, c, sr * ck, sr * 0.5 * ck, Color(col.r, col.g, col.b, 0.75), 1.5, 22)
+	# The weapon itself.
+	match kind:
+		"censer":
+			var chain_len := 19.0
+			if pl.act == "whirl":
+				chain_len = 30.0
+			elif pl.act == "hurl":
+				var tip2 := Vector2(pl.x + cos(float(pl.hurl_dir)) * float(pl.hurl_len), pl.y + sin(float(pl.hurl_dir)) * float(pl.hurl_len))
+				var tp := _p(tip2.x, tip2.y, 20.0)
+				ci.draw_line(hand_pt, tp, Color(0.24, 0.2, 0.2), 2.0)
+				for i in 5:
+					var bp: Vector2 = hand_pt.lerp(tp, (float(i) + 0.5) / 5.0) + Vector2(0, sin(float(i) * 1.7 + t * 20.0) * 1.5)
+					ci.draw_rect(Rect2(bp.x - 1.0, bp.y - 1.0, 2.0, 2.0), Color(0.7, 0.64, 0.55), true)
+				Style.sprite(ci, "censer_s", tp, false, Color(1, 1, 1), 1.7, float(pl.hurl_dir) + t * 9.0)
+				return
+			var tip := hand_pt + dir * chain_len
+			ci.draw_line(hand_pt, tip, Color(0.24, 0.2, 0.2), 2.0)
+			for i in 4:
+				var bp2: Vector2 = hand_pt.lerp(tip, (float(i) + 0.5) / 4.0)
+				ci.draw_rect(Rect2(bp2.x - 1.0, bp2.y - 1.0, 2.0, 2.0), Color(0.68, 0.62, 0.54), true)
+			Style.sprite(ci, "censer_s", tip, false, Color(1, 1, 1), 1.7, sa + 0.4)
+		"hammer":
+			Style.sprite(ci, "hammer_s", hand_pt + dir * 4.0, false, Color(1, 1, 1), 1.9, sa + 0.5)
+		"maul":
+			Style.sprite(ci, "maul", hand_pt + dir * 5.0, false, Color(1, 1, 1), 1.7, sa + 0.5)
+		"hatchet":
+			Style.sprite(ci, "hatchet", hand_pt + dir * 4.0, false, Color(1, 1, 1), 1.7, sa + 0.6)
+
+
+func _draw_arc_trail(ci: CanvasItem, x: float, y: float, r: float, a0: float, a1: float, z: float, col: Color) -> void:
+	if a1 - a0 < 0.03:
+		return
+	var n := 18
+	var outer: Array = []
+	var inner: Array = []
+	for i in n + 1:
+		var ang: float = lerpf(a0, a1, float(i) / float(n))
+		outer.append(_p(x + cos(ang) * r, y + sin(ang) * r, z))
+		inner.append(_p(x + cos(ang) * r * 0.36, y + sin(ang) * r * 0.36, z))
+	for i in n:
+		var fade: float = float(i) / float(n)
+		ci.draw_colored_polygon(PackedVector2Array([inner[i], outer[i], outer[i + 1], inner[i + 1]]), Color(col.r, col.g, col.b, col.a * 0.5 * fade))
+	ci.draw_polyline(PackedVector2Array(outer), Color(col.r, col.g, col.b, col.a), 2.5)
+
+
+func _draw_foe_bars(ci: CanvasItem, game) -> void:
+	for e in game.foes:
+		if e.dead or e.gone or e.spawn > 0.0 or e.is_boss:
+			continue
+		var inf: Dictionary = Atlas.info(e.sprite_name())
+		var up: float = float(inf.get("ay", 44.0)) if not inf.is_empty() else 44.0
+		var top := _p(e.x, e.y, e.z).y - up - 6.0
+		var cx := _p(e.x, e.y).x
+		var w := 30.0 if not e.warden else 64.0
+		var bar_y := top - 6.0
+		if e.warden or e.elite or e.hp < e.max_hp - 0.01:
+			Style.bar(ci, Rect2(cx - w * 0.5, bar_y, w, 3.0), float(e.hp) / maxf(1.0, float(e.max_hp)), Style.RUBRIC if not e.elite else Style.GOLD)
+		# Ash marks still clinging to the foe.
+		if e.ash > 0:
+			for i in e.ash:
+				var px := cx - float(e.ash - 1) * 4.5 + float(i) * 9.0
+				ci.draw_rect(Rect2(px - 2.0, bar_y - 7.0, 4.0, 4.0), Style.GOLD, true)
+				ci.draw_rect(Rect2(px - 2.0, bar_y - 7.0, 4.0, 1.0), Color(1, 0.95, 0.75, 0.8), true)
+		if e.warden and e.name_ru != "" or (e.warden and e.name_en != ""):
+			Style.text(ci, Fonts.head(), Vector2(cx, bar_y - 22.0), e.display_name(), 15, Style.BONE, 1, true)
+
+
+func _draw_shots(ci: CanvasItem, game, t: float) -> void:
+	for s in game.shots:
+		var k := str(s.get("k", "bone"))
+		var sx := float(s.x)
+		var sy := float(s.y)
+		var pos := _p(sx, sy, float(s.get("z", 16.0)))
+		_soft(ci, _p(sx, sy, 0.0), 8.0, 4.0, Color(0, 0, 0, 0.4))
+		var col := Color(1.0, 0.72, 0.34) if bool(s.friendly) else (Color(0.5, 0.72, 0.3) if k == "skull" else Color(0.95, 0.28, 0.18))
+		_soft(ci, pos, 13.0, 13.0, Color(col.r, col.g, col.b, 0.55))
+		var spr := "shard"
+		var rot := 0.0
+		var sc := 1.0
+		match k:
+			"bone":
+				spr = "shard"
+				rot = float(s.get("dist", 0.0)) * 0.09 + t * 6.0
+				sc = 1.2
+			"skull":
+				spr = "skull"
+				sc = 1.2
+			"votive":
+				spr = "votive"
+				rot = sin(t * 8.0 + sx) * 0.3
+				sc = 1.0
+			_:
+				spr = "bead"
+				sc = 1.2
+		Style.sprite(ci, spr, pos, false, Color(1, 1, 1, 1), sc, rot)
+
+
+# ------------------------------------------------------------ ground hazards
+
+func _draw_cone_warn(ci: CanvasItem, game, h: Dictionary) -> void:
+	var o: Vector3 = game._haz_origin(h)
+	var reach := float(h.r)
+	var half := float(h.half)
+	var wk: float = clampf(float(h.t) / maxf(0.01, float(h.warn)), 0.0, 1.0)
+	var origin := _p(o.x, o.y, 4.0)
+	var pts := PackedVector2Array()
+	pts.append(origin)
+	var n := 14
+	for i in n + 1:
+		var ang: float = o.z - half + (2.0 * half) * float(i) / float(n)
+		pts.append(_p(o.x + cos(ang) * reach, o.y + sin(ang) * reach, 4.0))
+	var col := Color(1.0, 0.42, 0.3)
+	ci.draw_colored_polygon(pts, Color(col.r, col.g, col.b, 0.06 + 0.14 * wk))
+	var loop := pts.duplicate()
+	loop.append(origin)
+	ci.draw_polyline(loop, Color(col.r, col.g, col.b, 0.5 + 0.3 * wk), 1.5)
+	# Inner timing wedge.
+	var inner_pts := PackedVector2Array()
+	inner_pts.append(origin)
+	for i in n + 1:
+		var ang2: float = o.z - half * wk + (2.0 * half * wk) * float(i) / float(n)
+		inner_pts.append(_p(o.x + cos(ang2) * reach * 0.96, o.y + sin(ang2) * reach * 0.96, 4.0))
+	if wk > 0.03:
+		ci.draw_colored_polygon(inner_pts, Color(col.r, col.g, col.b, 0.1 + 0.12 * wk))
+
+
+func _draw_line_warn(ci: CanvasItem, game, h: Dictionary) -> void:
+	var o: Vector3 = game._haz_origin(h)
+	var length := float(h.len)
+	var halfw := float(h.halfw)
+	var wk: float = clampf(float(h.t) / maxf(0.01, float(h.warn)), 0.0, 1.0)
+	var ex := o.x + cos(o.z) * length
+	var ey := o.y + sin(o.z) * length
+	var sx := o.x
+	var sy := o.y
+	if bool(h.get("both", false)):
+		sx = o.x - cos(o.z) * length
+		sy = o.y - sin(o.z) * length
+	var dx := -sin(o.z) * halfw
+	var dy := cos(o.z) * halfw
+	var poly := PackedVector2Array([_p(sx + dx, sy + dy, 4.0), _p(ex + dx, ey + dy, 4.0), _p(ex - dx, ey - dy, 4.0), _p(sx - dx, sy - dy, 4.0)])
+	var col := Color(1.0, 0.46, 0.3)
+	ci.draw_colored_polygon(poly, Color(col.r, col.g, col.b, 0.07 + 0.15 * wk))
+	var loop := poly.duplicate()
+	loop.append(poly[0])
+	ci.draw_polyline(loop, Color(col.r, col.g, col.b, 0.5 + 0.3 * wk), 1.5)
+
+
+func _draw_ground_fx(ci: CanvasItem, game, t: float) -> void:
+	# Expanding floor rings and shock waves.
+	for f in game.fx:
+		var kind := str(f.get("kind", ""))
+		if kind != "ring" and kind != "shock":
+			continue
+		var k: float = clampf(float(f.t) / maxf(0.01, float(f.dur)), 0.0, 1.0)
+		var e: float = Iso.ease_out(k)
+		var col: Color = f.get("color", Style.GOLD)
+		var c := _p(float(f.x), float(f.y), float(f.get("z", 4.0)))
+		var r: float = lerpf(float(f.get("r", 6.0)), float(f.get("r1", 40.0)), e)
+		var a: float = (1.0 - k) * (0.85 if kind == "ring" else 0.55)
+		if kind == "shock" and r > 2.0:
+			ci.draw_colored_polygon(_ellipse_pts(c, r, r * 0.5, 28), Color(col.r, col.g, col.b, a * 0.18))
+		_ring(ci, c, r, r * 0.5, Color(col.r, col.g, col.b, a), 3.0 if kind == "shock" else 2.0, 28)
+	# Hazards lying on the floor.
+	for h in game.hazards:
+		match str(h.kind):
+			"rot":
+				var c1 := _p(float(h.x), float(h.y))
+				var r1 := float(h.r)
+				var fade: float = clampf(float(h.life) / 0.5, 0.0, 1.0)
+				ci.draw_colored_polygon(_ellipse_pts(c1, r1, r1 * 0.5, 24), Color(0.1, 0.16, 0.07, 0.82 * fade))
+				var pulse := 0.5 + 0.5 * sin(t * 3.0 + float(h.x))
+				ci.draw_colored_polygon(_ellipse_pts(c1, r1 * 0.72, r1 * 0.36, 20), Color(0.32, 0.46, 0.16, (0.5 + 0.25 * pulse) * fade))
+				_ring(ci, c1, r1, r1 * 0.5, Color(0.55, 0.7, 0.3, 0.35 * fade), 1.5, 24)
+			"fire":
+				var c2 := _p(float(h.x), float(h.y), 2.0)
+				var r2 := float(h.r)
+				var lf: float = clampf(float(h.life) / maxf(0.01, float(h.get("max_life", 2.2))), 0.0, 1.0)
+				var fl: float = 0.85 + 0.15 * sin(t * 14.0 + float(h.x))
+				_soft(ci, c2, r2 * 1.5, r2 * 0.8, Color(1.0, 0.55, 0.22, 0.3 * lf))
+				ci.draw_colored_polygon(_ellipse_pts(c2, r2 * fl, r2 * 0.5 * fl, 22), Color(0.95, 0.46, 0.18, 0.42 * lf))
+				ci.draw_colored_polygon(_ellipse_pts(c2, r2 * 0.6 * fl, r2 * 0.3 * fl, 18), Color(1.0, 0.8, 0.4, 0.45 * lf))
+				for i in 5:
+					var ang := float(i) * 1.3 + float(h.x)
+					var fp := c2 + Vector2(cos(ang) * r2 * 0.5, sin(ang) * r2 * 0.22 - absf(sin(t * 9.0 + float(i))) * 10.0 * lf)
+					Style.sprite(ci, "flame%d" % ((i + int(t * 10.0)) % 3), fp, false, Color(1, 1, 1, 0.85 * lf), 1.25)
+			"circle":
+				var c3 := _p(float(h.x), float(h.y), 4.0)
+				var r3 := float(h.r)
+				if not bool(h.get("resolved", false)):
+					var wk: float = clampf(float(h.t) / maxf(0.01, float(h.warn)), 0.0, 1.0)
+					var col := Color(1.0, 0.5, 0.32) if str(h.get("tone", "slam")) != "hand" else Color(1.0, 0.34, 0.26)
+					ci.draw_colored_polygon(_ellipse_pts(c3, r3, r3 * 0.5, 26), Color(col.r, col.g, col.b, 0.07 + 0.12 * wk))
+					_ring(ci, c3, r3, r3 * 0.5, Color(col.r, col.g, col.b, 0.55 + 0.35 * wk), 2.0, 26)
+					_ring(ci, c3, r3 * (1.0 - 0.72 * wk), r3 * 0.5 * (1.0 - 0.72 * wk), Color(col.r, col.g, col.b, 0.8), 2.0, 22)
+			"cone":
+				_draw_cone_warn(ci, game, h)
+			"line":
+				_draw_line_warn(ci, game, h)
+			"ring":
+				var c4 := _p(float(h.x), float(h.y), 6.0)
+				var r4 := float(h.r)
+				_ring(ci, c4, r4, r4 * 0.5, Color(1.0, 0.45, 0.3, 0.75), 4.0, 32)
+
+
+# ------------------------------------------------------------- air fx / labels
+
+func _draw_slash(ci: CanvasItem, f: Dictionary, k: float) -> void:
+	var col: Color = f.get("color", Color(1, 0.5, 0.3))
+	var a := float(f.get("a", 0.0))
+	var half := float(f.get("half", 0.8))
+	var r := float(f.get("r", 60.0))
+	var z := float(f.get("z", 16.0))
+	var fx := float(f.x)
+	var fy := float(f.y)
+	var cur: float = a - half + (2.0 * half) * Iso.ease_out(minf(1.0, k * 1.5))
+	var a0 := a - half
+	var alpha: float = clampf(1.0 - k, 0.0, 1.0)
+	var n := 16
+	var outer: Array = []
+	var inner: Array = []
+	for i in n + 1:
+		var ang: float = lerpf(a0, cur, float(i) / float(n))
+		outer.append(_p(fx + cos(ang) * r, fy + sin(ang) * r, z))
+		inner.append(_p(fx + cos(ang) * r * 0.42, fy + sin(ang) * r * 0.42, z))
+	if cur - a0 > 0.03:
+		for i in n:
+			var fade: float = float(i) / float(n)
+			ci.draw_colored_polygon(PackedVector2Array([inner[i], outer[i], outer[i + 1], inner[i + 1]]), Color(col.r, col.g, col.b, alpha * 0.42 * (0.35 + 0.65 * fade)))
+		ci.draw_polyline(PackedVector2Array(outer), Color(col.r, col.g, col.b, alpha * 0.9), 2.5)
+
+
+func _draw_air_fx(ci: CanvasItem, game) -> void:
+	for f in game.fx:
+		var kind := str(f.get("kind", ""))
+		if kind == "ring" or kind == "shock":
+			continue
+		var k: float = clampf(float(f.t) / maxf(0.01, float(f.dur)), 0.0, 1.0)
+		var col: Color = f.get("color", Color(1, 1, 1))
+		match kind:
+			"burst":
+				var n: int = maxi(1, int(f.get("n", 8)))
+				var c := _p(float(f.x), float(f.y), float(f.get("z", 12.0)))
+				var r: float = float(f.get("r", 20.0)) * Iso.ease_out(k)
+				var sd: float = float(f.get("seed", 0.0))
+				for i in n:
+					var ang: float = sd + float(i) * TAU / float(n) + 0.3
+					var sp := Vector2(cos(ang), sin(ang) * 0.62 - 0.22) * r
+					var sz: float = maxf(1.0, 3.2 * (1.0 - k * 0.7))
+					ci.draw_rect(Rect2(c.x + sp.x - sz * 0.5, c.y + sp.y - sz * 0.5 + k * k * 10.0, sz, sz), Color(col.r, col.g, col.b, 1.0 - k * 0.85), true)
+			"puff":
+				var c2 := _p(float(f.x), float(f.y), float(f.get("z", 8.0)))
+				var r2: float = float(f.get("r", 12.0)) * (0.5 + 0.7 * Iso.ease_out(k))
+				_soft(ci, c2 + Vector2(0, -k * 8.0), r2, r2 * 0.8, Color(col.r, col.g, col.b, (1.0 - k) * 0.6))
+			"slash":
+				_draw_slash(ci, f, k)
+			"say":
+				var c3 := _p(float(f.x), float(f.y), float(f.get("z", 30.0)) + 20.0 * Iso.ease_out(k))
+				var a3: float = 1.0 - k * k
+				Style.text(ci, Fonts.body(), c3 + Vector2(0, -9), str(f.get("text", "")), 17, Color(col.r, col.g, col.b, a3), 1, true)
+	_draw_shots(ci, game, float(game.time))
+
+
+# --------------------------------------------------------------------- lights
+
+func _draw_lights() -> void:
+	var st := _state()
+	var room: RoomData = st.get("room", null)
+	if room == null or _lights == null:
+		return
+	var ci: CanvasItem = _lights
+	var game = st.get("game", null)
+	var hub = st.get("hub", null)
+	var pl: Player = st.player
+	var t: float = float(hub.time) if hub != null else float(game.time)
+	var th := _theme(room)
+	var flame: Color = th.get("flame", Color(1.0, 0.7, 0.4))
+	var lr := 1.0
+	if game != null:
+		lr = float(game.mods.get("lightRadius", 1.0))
+	# The vessel's own ember.
+	var ppos := _p(pl.x, pl.y, pl.z + 22.0 + (float(pl.bob) if not pl.dead else 0.0))
+	var r0: float = (118.0 if game == null else 104.0) * lr
+	if not pl.dead:
+		_soft(ci, ppos, r0, r0 * 0.74, Color(1.0, 0.62, 0.34, 0.22))
+		_soft(ci, ppos, r0 * 0.46, r0 * 0.36, Color(1.0, 0.78, 0.5, 0.2))
+	if pl.flash > 0.0:
+		_soft(ci, ppos, 74.0, 58.0, Color(1.0, 0.3, 0.2, 0.4 * clampf(pl.flash / 0.3, 0.0, 1.0)))
+	# Candles.
+	for c in room.candles:
+		if not bool(c.lit):
+			continue
+		var f := _flick(c, t)
+		var cp := _p(float(c.x), float(c.y), 34.0)
+		var cr: float = (74.0 if game == null else 66.0) * lr
+		_soft(ci, cp, cr * f, cr * 0.8 * f, Color(flame.r, flame.g, flame.b, 0.25))
+		_soft(ci, cp, cr * 0.42 * f, cr * 0.34 * f, Color(1.0, 0.86, 0.6, 0.22))
+	# Hub altars and gate.
+	if hub != null and room.hub.has("spots"):
+		for sp in room.hub.spots:
+			var c2 := _p(float(sp.x), float(sp.y), 46.0)
+			var pulse := 0.86 + 0.14 * sin(t * 2.2 + float(sp.x) * 0.04)
+			_soft(ci, c2, 94.0 * pulse, 66.0 * pulse, Color(1.0, 0.8, 0.5, 0.22))
+		if room.hub.has("exit"):
+			var ex: Dictionary = room.hub.exit
+			var ec := _p(float(ex.x), float(ex.y), 62.0)
+			var ecol := Color(1.0, 0.84, 0.5, 0.36) if hub.ready() else Color(0.9, 0.3, 0.22, 0.2)
+			_soft(ci, ec, 76.0, 88.0, ecol)
+	if game != null:
+		for h in game.hazards:
+			var hk := str(h.kind)
+			if hk == "fire":
+				var fc := _p(float(h.x), float(h.y), 18.0)
+				var fr: float = float(h.r) * (1.6 + 0.2 * sin(t * 12.0 + float(h.x)))
+				_soft(ci, fc, fr, fr * 0.8, Color(1.0, 0.6, 0.28, 0.3))
+			elif hk == "circle" and not bool(h.get("resolved", false)):
+				var wc := _p(float(h.x), float(h.y), 14.0)
+				var wr: float = float(h.r) * 1.3
+				_soft(ci, wc, wr, wr * 0.8, Color(1.0, 0.45, 0.3, 0.1))
+		for s in game.shots:
+			var sc := _p(float(s.x), float(s.y), float(s.get("z", 16.0)))
+			if bool(s.friendly):
+				_soft(ci, sc, 26.0, 26.0, Color(1.0, 0.7, 0.3, 0.42))
+			else:
+				_soft(ci, sc, 22.0, 22.0, Color(0.92, 0.24, 0.16, 0.4))
+		if game.boss != null and not game.boss.gone:
+			var bc := _p(game.boss.x, game.boss.y, game.boss.z + 64.0)
+			_soft(ci, bc, 150.0, 130.0, Color(0.85, 0.5, 0.9, 0.16))
+		# A pool of gold where the warden's gate opens.
+		if not room.exit.is_empty() and game.room != null:
+			var gc := _p(float(room.exit.x), float(room.exit.y), 24.0)
+			_soft(ci, gc, 80.0, 80.0, Color(1.0, 0.82, 0.46, 0.4))
+		# Dawn breaks warm across the hall.
+		if game.dawn > 0.0:
+			var dk: float = clampf(game.dawn, 0.0, 1.0)
+			_soft(ci, Vector2(80.0, -60.0), 620.0, 420.0, Color(1.0, 0.82, 0.6, 0.42 * dk))
